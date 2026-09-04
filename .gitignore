@@ -1,0 +1,11 @@
+.venv/
+node_modules/
+web/dist/
+*.egg-info/
+.coverage
+htmlcov/
+__pycache__/
+*.pyc
+.pytest_cache/
+dist/
+.env
