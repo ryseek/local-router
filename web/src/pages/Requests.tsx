@@ -208,11 +208,12 @@ export default function Requests() {
               <TableHead>Stream</TableHead>
               <TableHead>Outcome</TableHead>
               <TableHead className="text-right">In</TableHead>
+              <TableHead className="text-right">Cache hit / miss tokens</TableHead>
               <TableHead className="text-right">Out</TableHead>
               <TableHead className="text-right">Reasoning</TableHead>
               <TableHead className="text-right">TTFT</TableHead>
               <TableHead className="text-right">Duration</TableHead>
-              <TableHead className="text-right">Prefill t/s</TableHead>
+              <TableHead className="text-right">Uncached prefill t/s</TableHead>
               <TableHead className="text-right">Decode t/s</TableHead>
             </TableRow>
           </TableHeader>
@@ -220,14 +221,14 @@ export default function Requests() {
             {q.isPending &&
               Array.from({ length: 8 }, (_, i) => (
                 <TableRow key={i}>
-                  <TableCell colSpan={13}>
+                  <TableCell colSpan={14}>
                     <Skeleton className="h-6 w-full" />
                   </TableCell>
                 </TableRow>
               ))}
             {!q.isPending && items.length === 0 && !q.isError && (
               <TableRow>
-                <TableCell colSpan={13} className="py-10 text-center text-sm text-muted-foreground">
+                <TableCell colSpan={14} className="py-10 text-center text-sm text-muted-foreground">
                   No requests match these filters.
                 </TableCell>
               </TableRow>
@@ -249,11 +250,12 @@ export default function Requests() {
                   <OutcomeBadge outcome={row.outcome} />
                 </TableCell>
                 <TableCell className="text-right tabular-nums">{int(row.prompt_tokens)}</TableCell>
+                <TableCell className="text-right tabular-nums">{row.cached_prompt_tokens == null ? <span className="text-muted-foreground">Unknown</span> : `${int(row.cached_prompt_tokens)} / ${int(row.uncached_prompt_tokens)}`}</TableCell>
                 <TableCell className="text-right tabular-nums">{int(row.completion_tokens)}</TableCell>
                 <TableCell className="text-right tabular-nums">{int(row.reasoning_tokens)}</TableCell>
                 <TableCell className="text-right tabular-nums">{ms(row.ttft_ms)}</TableCell>
                 <TableCell className="text-right tabular-nums">{ms(row.duration_ms)}</TableCell>
-                <TableCell className="text-right tabular-nums">{tokPerSec(row.prefill_tps)}</TableCell>
+                <TableCell className="text-right tabular-nums">{tokPerSec(row.uncached_prefill_tps)}</TableCell>
                 <TableCell className="text-right tabular-nums">{tokPerSec(row.decode_tps)}</TableCell>
               </TableRow>
             ))}
@@ -290,11 +292,14 @@ export default function Requests() {
               <Detail label="Reasoning effort" value={selected.reasoning_effort ?? "—"} />
               <Detail label="Token source" value={selected.token_source} />
               <Detail label="Prompt tokens" value={int(selected.prompt_tokens)} />
+              <Detail label="Cache hit tokens" value={selected.cached_prompt_tokens == null ? "Not reported" : int(selected.cached_prompt_tokens)} />
+              <Detail label="Cache miss tokens" value={selected.uncached_prompt_tokens == null ? "Unknown" : int(selected.uncached_prompt_tokens)} />
               <Detail label="Completion tokens" value={int(selected.completion_tokens)} />
               <Detail label="Reasoning tokens" value={int(selected.reasoning_tokens)} />
               <Detail label="TTFT" value={ms(selected.ttft_ms)} />
               <Detail label="Duration" value={ms(selected.duration_ms)} />
-              <Detail label="Prefill speed" value={tokPerSec(selected.prefill_tps)} />
+              <Detail label="Uncached prefill (estimate)" value={tokPerSec(selected.uncached_prefill_tps)} />
+              <Detail label="Effective prefill (includes cache)" value={tokPerSec(selected.prefill_tps)} />
               <Detail label="Decode speed" value={tokPerSec(selected.decode_tps)} />
               <Detail label="Client" value={selected.client ?? "—"} />
               {selected.error && (

@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..db import get_session
@@ -16,6 +16,12 @@ from ..schemas import RequestLogOut, RequestLogPage, SeriesPoint, StatsSummary
 from . import queries
 
 router = APIRouter(tags=["stats"])
+
+@router.get("/stats/live")
+async def live_stats(request: Request, response: Response) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    return request.app.state.live_streams.snapshot()
+
 
 Window = Literal["1h", "24h", "7d", "30d"]
 

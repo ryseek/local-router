@@ -32,7 +32,8 @@ def compute_rates(
 ) -> tuple[float | None, float | None]:
     """(prefill_tps, decode_tps) — only observable on a stream with ttft > 0.
 
-    prefill = prompt_tokens / ttft_seconds; decode = completion_tokens /
+    Effective prefill includes cached tokens. Cache-adjusted prefill is recorded
+    separately when cache usage is known. decode = completion_tokens /
     (duration - ttft)_seconds. Non-stream rows keep both NULL.
     """
     if not stream or not ttft_ms or ttft_ms <= 0:
@@ -62,6 +63,7 @@ async def write_request_log(
     error: str | None = None,
     prompt_tokens: int | None = None,
     completion_tokens: int | None = None,
+    cached_prompt_tokens: int | None = None,
     reasoning_tokens: int | None = None,
     token_source: str = "none",
     first_data_at: float | None = None,
@@ -79,6 +81,14 @@ async def write_request_log(
     prefill_tps, decode_tps = compute_rates(
         stream, ttft_ms, duration_ms, prompt_tokens, completion_tokens
     )
+    if (prompt_tokens is None or cached_prompt_tokens is None
+            or not 0 <= cached_prompt_tokens <= prompt_tokens):
+        cached_prompt_tokens = None
+    uncached = prompt_tokens - cached_prompt_tokens if cached_prompt_tokens is not None else None
+    uncached_prefill = (
+        uncached / (ttft_ms / 1000.0)
+        if stream and ttft_ms and ttft_ms > 0 and uncached is not None else None
+    )
     cols: dict[str, Any] = {
         "endpoint": endpoint,
         "requested_model": requested_model,
@@ -89,6 +99,9 @@ async def write_request_log(
         "status_code": status_code,
         "error": error[:ERROR_TEXT_LIMIT] if error else None,
         "prompt_tokens": prompt_tokens,
+        "cached_prompt_tokens": cached_prompt_tokens,
+        "uncached_prompt_tokens": uncached,
+        "uncached_prefill_tps": uncached_prefill,
         "completion_tokens": completion_tokens,
         "reasoning_tokens": reasoning_tokens,
         "token_source": token_source,

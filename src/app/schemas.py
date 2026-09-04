@@ -133,6 +133,9 @@ class RequestLogOut(BaseModel):
     status_code: int | None
     error: str | None
     prompt_tokens: int | None
+    cached_prompt_tokens: int | None
+    uncached_prompt_tokens: int | None
+    uncached_prefill_tps: float | None
     completion_tokens: int | None
     reasoning_tokens: int | None
     token_source: str
@@ -161,6 +164,13 @@ class StatsSummary(BaseModel):
     prompt_tokens: int
     completion_tokens: int
     reasoning_tokens: int
+    prefill_tps_avg: float | None
+    uncached_prefill_tps_avg: float | None
+    cached_prompt_tokens: int
+    uncached_prompt_tokens: int
+    cache_hits: int
+    cache_misses: int
+    cache_unknown: int
     decode_tps_avg: float | None
     ttft_p50_ms: float | None
     ttft_p95_ms: float | None
@@ -173,5 +183,12 @@ class SeriesPoint(BaseModel):
     requests: int
     prompt_tokens: int
     completion_tokens: int
+    prefill_tps_avg: float | None
+    uncached_prefill_tps_avg: float | None
+    cached_prompt_tokens: int
+    uncached_prompt_tokens: int
+    cache_hits: int
+    cache_misses: int
+    cache_unknown: int
     decode_tps_avg: float | None
     ttft_p95_ms: float | None

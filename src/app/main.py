@@ -8,6 +8,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from .proxy.live import LiveStreams
 from .config import Settings, get_settings
 from .errors import install_handlers
 from .upstreams import close_all, default_client_factory
@@ -34,6 +35,7 @@ def create_app(
     app.state.client_factory = client_factory or default_client_factory(settings)
     app.state.upstream_clients = {}
     app.state.rr = {}
+    app.state.live_streams = LiveStreams()
 
     install_handlers(app)
 

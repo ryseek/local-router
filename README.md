@@ -49,11 +49,39 @@ make web-dev    # SPA on :5173 with /api + /v1 proxied to :8000
 
 | Field | Definition |
 |---|---|
-| `ttft_ms` | proxy receive → first `data:` SSE payload line (comment keepalives ignored) |
-| `prefill_tps` | `prompt_tokens / (ttft_ms/1000)` — streaming rows only |
+| `ttft_ms` | proxy receive → first generated text, reasoning, refusal, or tool-call delta; role-only and lifecycle events are ignored |
+| `prefill_tps` | Effective throughput: `prompt_tokens / (ttft_ms/1000)`, including cache reuse — streaming rows only |
+| `uncached_prefill_tps` | Cache-adjusted estimate: `uncached_prompt_tokens / (ttft_ms/1000)`; NULL when cache usage or token timing is unavailable |
+| `cached_prompt_tokens` | Upstream-reported prompt tokens read from cache; NULL means unknown, 0 means an explicit miss |
+| `uncached_prompt_tokens` | Upstream prompt count minus cached tokens, only when valid cache usage is reported |
 | `decode_tps` | `completion_tokens / ((duration_ms − ttft_ms)/1000)` — streaming rows only |
 | `token_source` | `upstream` = server `usage`; `estimated` = local tiktoken fallback (BPE counts are approximations); `mixed` = prompt upstream, completion estimated (stream cut before the usage chunk); `none` = no counts |
 | `outcome` | `ok`, `cancelled` (client disconnected), `upstream_error`, `client_error`, `router_error` |
+
+Prefill is an **end-to-end estimate**, not an engine benchmark: time to first
+output includes queueing, network time, cache lookup, and first-token generation.
+Effective throughput can be very high when most of the prompt is cached. The
+dashboard defaults to uncached throughput and keeps effective throughput in a
+separate view. Fully cached requests have zero uncached throughput.
+
+Cache counts are read from `usage.prompt_tokens_details.cached_tokens` for Chat
+Completions and `usage.input_tokens_details.cached_tokens` for Responses, for
+both streaming and non-streaming replies. Missing, negative, or out-of-range
+cache counts stay unknown; they are never estimated. On vLLM, enable usage
+details with `--enable-prompt-tokens-details` (and configure prefix caching on
+the server). Other upstreams must expose the compatible usage fields.
+
+A **hit request** reuses at least one token; a **miss request** explicitly reports
+zero. Partially cached requests count as hits while their fresh tokens still
+contribute to the miss-token total. Token reuse is cached / (cached + uncached)
+for reported requests only. The dashboard shows unknown requests and reporting
+coverage so missing telemetry cannot inflate the apparent miss rate.
+
+Migration `0003` adds nullable cache columns; existing history stays unknown.
+Older `ttft_ms` and effective rates retain the previous first-SSE-event timing;
+only new requests use the corrected first-generated-output timing. Run
+`make migrate` and rebuild/restart the app when upgrading (Docker runs migrations
+at startup). Cache-aware statistics populate as new requests arrive.
 
 Stats endpoints: `/api/stats/summary?window=1h|24h|7d|30d`,
 `/api/stats/series?window=&by=model|upstream`, request history at
@@ -68,3 +96,21 @@ web/            React 19 + Vite + Tailwind v4 SPA (served by the router when bui
 scripts/        demo_upstream.py (dev-only fake server)
 tests/          pytest suite (needs `make db-test`)
 ```
+
+## Live streaming activity
+
+The dashboard's **Live streams** panel polls `/api/stats/live` once per second.
+It shows requests waiting for their first generated output, active streams,
+elapsed time, TTFT, output event counts, and average events/second. An output
+event is a non-empty text, reasoning, refusal, or tool-call delta, **not a token**.
+Motion follows received output; quiet streams show how long output has paused.
+The live view can be paused and automatically stops polling/animating when
+hidden or offscreen. Reduced-motion preferences disable the animation.
+
+Activity is metadata-only and held in memory, independent of database logging.
+The endpoint returns up to 50 active rows (counts include all active requests)
+and 20 recent completions retained for at most 15 seconds; the dashboard shows
+the latest three completions. Success, upstream errors, and client disconnects
+remove requests from the active list. Restarting the router clears live activity.
+This uses the project's default **single-worker** deployment: multiple workers
+or replicas would need a shared activity store to provide a combined live view.

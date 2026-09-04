@@ -3,8 +3,8 @@
 Feed raw upstream bytes as they arrive; unterminated lines and even split
 multi-byte characters are held in buffers until complete. `first_data_at` is
 a line-shape observation (first `data:` line with a non-empty payload) so an
-unparseable payload still marks time-to-first-token; `:`-comment keepalives
-never count.
+unparseable payload still marks first data. `first_token_at` only counts
+generated output and drives TTFT/rates; metadata and keepalives never count.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from __future__ import annotations
 import codecs
 import dataclasses
 import json
+import math
 import time
 from typing import Any, Callable
 
@@ -21,6 +22,7 @@ ADAPTERS = ("chat", "responses")
 @dataclasses.dataclass(frozen=True)
 class SseMetrics:
     first_data_at: float | None
+    first_token_at: float | None
     usage: dict[str, int | None] | None  # normalized; None when never seen
     completion_text: str
 
@@ -30,7 +32,7 @@ def _as_int(value: Any) -> int | None:
         return None
     if isinstance(value, int):
         return value
-    if isinstance(value, float):
+    if isinstance(value, float) and math.isfinite(value):
         return int(value)
     if isinstance(value, str) and value.strip().lstrip("-").isdigit():
         return int(value)
@@ -42,9 +44,24 @@ def _reasoning(raw: dict, details_key: str) -> int | None:
     return _as_int(details.get("reasoning_tokens")) if isinstance(details, dict) else None
 
 
+def _cache_tokens(raw: dict, prompt_key: str, details_key: str) -> int | None:
+    # Missing details are unknown, never evidence of a cache miss. Only
+    # upstream prompt counts can validate a cache count (not local estimates).
+    details = raw.get(details_key)
+    value = details.get("cached_tokens") if isinstance(details, dict) else None
+    cached = _as_int(value)
+    prompt = _as_int(raw.get(prompt_key))
+    if cached is None or prompt is None or not 0 <= cached <= prompt:
+        return None
+    if isinstance(value, float) and value != cached:
+        return None
+    return cached
+
+
 def _normalize_chat(raw: dict) -> dict[str, int | None] | None:
     out = {
         "prompt_tokens": _as_int(raw.get("prompt_tokens")),
+        "cached_prompt_tokens": _cache_tokens(raw, "prompt_tokens", "prompt_tokens_details"),
         "completion_tokens": _as_int(raw.get("completion_tokens")),
         "reasoning_tokens": _reasoning(raw, "completion_tokens_details"),
     }
@@ -54,6 +71,7 @@ def _normalize_chat(raw: dict) -> dict[str, int | None] | None:
 def _normalize_responses(raw: dict) -> dict[str, int | None] | None:
     out = {
         "prompt_tokens": _as_int(raw.get("input_tokens")),
+        "cached_prompt_tokens": _cache_tokens(raw, "input_tokens", "input_tokens_details"),
         "completion_tokens": _as_int(raw.get("output_tokens")),
         "reasoning_tokens": _reasoning(raw, "output_tokens_details"),
     }
@@ -61,7 +79,7 @@ def _normalize_responses(raw: dict) -> dict[str, int | None] | None:
 
 
 def normalize_usage(raw: dict, adapter: str) -> dict[str, int | None] | None:
-    """Normalize a raw upstream usage object to {prompt,completion,reasoning}_tokens."""
+    """Normalize upstream token counts and explicitly reported prompt cache usage."""
     return (_normalize_chat if adapter == "chat" else _normalize_responses)(raw)
 
 
@@ -77,8 +95,16 @@ class SseScanner:
         self._buf = ""
         self._data_lines: list[str] = []
         self._first_data_at: float | None = None
+        self._first_token_at: float | None = None
+        self.output_events = 0
+        self._event_at: float | None = None
         self._usage: dict | None = None  # last non-null usage wins (raw form)
         self._text: list[str] = []
+
+    @property
+    def first_token_at(self) -> float | None:
+        """Non-flushing observation: safe while an SSE event is incomplete."""
+        return self._first_token_at
 
     def feed(self, data: bytes) -> None:
         self._buf += self._decoder.decode(data)
@@ -96,7 +122,7 @@ class SseScanner:
             self._line(tail[:-1] if tail.endswith("\r") else tail)
         self._flush()
         usage = normalize_usage(self._usage, self._adapter) if self._usage else None
-        return SseMetrics(self._first_data_at, usage, "".join(self._text))
+        return SseMetrics(self._first_data_at, self._first_token_at, usage, "".join(self._text))
 
     # -- internals ---------------------------------------------------------
 
@@ -111,8 +137,10 @@ class SseScanner:
                 payload = payload[1:]
             if not payload:
                 return
+            if not self._data_lines:
+                self._event_at = self._clock()
             if self._first_data_at is None:
-                self._first_data_at = self._clock()  # line-shape check only
+                self._first_data_at = self._event_at
             self._data_lines.append(payload)
         # event:/id:/retry: fields carry nothing the adapters need
 
@@ -120,6 +148,11 @@ class SseScanner:
         if self._data_lines:
             payload, self._data_lines = "\n".join(self._data_lines), []
             self._event(payload)
+
+    def _mark_token(self) -> None:
+        self.output_events += 1
+        if self._first_token_at is None:
+            self._first_token_at = self._event_at
 
     def _event(self, payload: str) -> None:
         if payload == "[DONE]":
@@ -137,10 +170,30 @@ class SseScanner:
             choices = obj.get("choices")
             if isinstance(choices, list) and choices and isinstance(choices[0], dict):
                 delta = choices[0].get("delta")
-                if isinstance(delta, dict) and isinstance(delta.get("content"), str):
-                    self._text.append(delta["content"])
+                if isinstance(delta, dict):
+                    generated = [delta.get(k) for k in
+                                 ("content", "reasoning_content", "reasoning", "refusal")]
+                    calls = delta.get("tool_calls") or []
+                    if isinstance(calls, list):
+                        for call in calls:
+                            fn = call.get("function") if isinstance(call, dict) else None
+                            if isinstance(fn, dict):
+                                generated.extend([fn.get("name"), fn.get("arguments")])
+                    fn = delta.get("function_call")
+                    if isinstance(fn, dict):
+                        generated.extend([fn.get("name"), fn.get("arguments")])
+                    if any(isinstance(value, str) and value for value in generated):
+                        self._mark_token()
+                    if isinstance(delta.get("content"), str):
+                        self._text.append(delta["content"])
         else:
             event_type = obj.get("type")
+            if event_type in {
+                "response.output_text.delta", "response.reasoning_text.delta",
+                "response.reasoning_summary_text.delta", "response.refusal.delta",
+                "response.function_call_arguments.delta",
+            } and isinstance(obj.get("delta"), str) and obj["delta"]:
+                self._mark_token()
             if event_type == "response.output_text.delta":
                 delta = obj.get("delta")
                 if isinstance(delta, str):

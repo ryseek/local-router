@@ -27,6 +27,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from ..db import session_scope
 from ..errors import RouterError, openai_error
 from ..resolve import resolve
+from .live import LiveStreams
 from .metrics import write_request_log
 from .sse import SseScanner, normalize_usage
 from .tokens import count_images, estimate_completion, estimate_prompt
@@ -173,7 +174,7 @@ async def proxy_request(request: Request, spec: EndpointSpec) -> Response:
         payload=payload,
     )
     if stream:
-        return await _handle_stream(**kwargs)
+        return await _handle_stream(live=request.app.state.live_streams, **kwargs)
     return await _handle_nonstream(**kwargs)
 
 
@@ -297,6 +298,7 @@ async def _handle_nonstream(
 
     status = upstream_resp.status_code
     content = upstream_resp.content
+    usage = None
     if 200 <= status < 300:
         try:
             obj = json.loads(content)
@@ -322,6 +324,7 @@ async def _handle_nonstream(
         status_code=status,
         error=error,
         prompt_tokens=p,
+        cached_prompt_tokens=usage.get("cached_prompt_tokens") if usage else None,
         completion_tokens=c,
         reasoning_tokens=r,
         token_source=source,
@@ -339,8 +342,48 @@ async def _handle_nonstream(
 # -- stream ------------------------------------------------------------------
 
 
-async def _handle_stream(
+class _LiveStreamingResponse(StreamingResponse):
+    """Also clean up when a client disconnects before the pump starts."""
+    def __init__(self, *args, live: LiveStreams, live_id: str, upstream_resp: httpx.Response, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.live = live
+        self.live_id = live_id
+        self.upstream_resp = upstream_resp
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self.live.finish(self.live_id, "cancelled")  # idempotent; pump owns the outcome
+            with anyio.CancelScope(shield=True):
+                try:
+                    await self.body_iterator.aclose()
+                finally:
+                    await self.upstream_resp.aclose()
+
+
+async def _handle_stream(*, live: LiveStreams, **kwargs) -> Response:
+    live_id = live.start(
+        model=kwargs["base"]["requested_model"], upstream=kwargs["upstream_name"],
+        endpoint=kwargs["spec"].kind, t0=kwargs["t0"],
+    )
+    try:
+        response = await _open_stream(live=live, live_id=live_id, **kwargs)
+        if not isinstance(response, _LiveStreamingResponse):
+            live.finish(live_id, "upstream_error")
+        return response
+    except (asyncio.CancelledError, GeneratorExit):
+        live.finish(live_id, "cancelled")
+        raise
+    except Exception:
+        live.finish(live_id, "router_error")
+        raise
+
+
+async def _open_stream(
     *,
+    live: LiveStreams,
+    live_id: str,
     t0: float,
     spec: EndpointSpec,
     base: dict,
@@ -385,6 +428,7 @@ async def _handle_stream(
         try:
             async for chunk in upstream_resp.aiter_raw():
                 scanner.feed(chunk)
+                live.update(live_id, size=len(chunk), first_token_at=scanner.first_token_at, output_events=scanner.output_events)
                 yield chunk
         except (asyncio.CancelledError, GeneratorExit):
             outcome = "cancelled"
@@ -398,6 +442,9 @@ async def _handle_stream(
             error = f"{type(exc).__name__}: {exc}"[:ERROR_BODY_LIMIT]
             raise
         finally:
+            metrics = scanner.metrics()
+            live.update(live_id, size=0, first_token_at=metrics.first_token_at, output_events=scanner.output_events)
+            live.finish(live_id, outcome)
             # Records on success, upstream errors, AND client disconnects.
             with anyio.CancelScope(shield=True):
                 await upstream_resp.aclose()
@@ -411,16 +458,18 @@ async def _handle_stream(
                     status_code=upstream_resp.status_code,
                     error=error,
                     prompt_tokens=p,
+                    cached_prompt_tokens=metrics.usage.get("cached_prompt_tokens") if metrics.usage else None,
                     completion_tokens=c,
                     reasoning_tokens=r,
                     token_source=source,
-                    first_data_at=metrics.first_data_at,
+                    first_data_at=metrics.first_token_at,
                     upstream_id=upstream_id,
                     upstream_name=upstream_name,
                     **base,
                 )
 
-    return StreamingResponse(
+    return _LiveStreamingResponse(
         pump(),
+        live=live, live_id=live_id, upstream_resp=upstream_resp,
         media_type=upstream_resp.headers.get("content-type") or "text/event-stream",
     )

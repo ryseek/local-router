@@ -124,6 +124,8 @@ async def test_disconnect_after_first_data_records_cancelled(
     await _drive_then_cancel(app, BODY, require_data=True)
 
     row = await _wait_row("cancelled")
+    assert app.state.live_streams.snapshot()["active_count"] == 0
+    assert app.state.live_streams.snapshot()["recent"][0]["phase"] == "cancelled"
     assert row.stream is True
     assert row.endpoint == "chat"
     assert row.requested_model == "model-1"
@@ -153,6 +155,8 @@ async def test_disconnect_before_any_data_records_cancelled_without_ttft(
     await _drive_then_cancel(app, BODY, require_data=False)
 
     row = await _wait_row("cancelled")
+    assert app.state.live_streams.snapshot()["active_count"] == 0
+    assert app.state.live_streams.snapshot()["recent"][0]["phase"] == "cancelled"
     assert row.ttft_ms is None
     assert row.prefill_tps is None and row.decode_tps is None
     assert row.token_source == "estimated"
@@ -190,6 +194,8 @@ async def test_mid_stream_upstream_failure_records_upstream_error(
 
     # ...and the router still recorded the request
     row = await _wait_row("upstream_error")
+    assert app.state.live_streams.snapshot()["active_count"] == 0
+    assert app.state.live_streams.snapshot()["recent"][0]["phase"] == "upstream_error"
     assert row.stream is True
     assert "ReadError" in row.error
     assert "kaboom" in row.error

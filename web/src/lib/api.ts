@@ -89,6 +89,9 @@ export interface RequestLog {
   status_code: number | null
   error: string | null
   prompt_tokens: number | null
+  cached_prompt_tokens: number | null
+  uncached_prompt_tokens: number | null
+  uncached_prefill_tps: number | null
   completion_tokens: number | null
   reasoning_tokens: number | null
   token_source: TokenSource
@@ -126,6 +129,13 @@ export interface StatsSummary {
   prompt_tokens: number
   completion_tokens: number
   reasoning_tokens: number
+  prefill_tps_avg: number | null
+  uncached_prefill_tps_avg: number | null
+  cached_prompt_tokens: number
+  uncached_prompt_tokens: number
+  cache_hits: number
+  cache_misses: number
+  cache_unknown: number
   decode_tps_avg: number | null
   ttft_p50_ms: number | null
   ttft_p95_ms: number | null
@@ -139,8 +149,37 @@ export interface SeriesItem {
   requests: number
   prompt_tokens: number
   completion_tokens: number
+  prefill_tps_avg: number | null
+  uncached_prefill_tps_avg: number | null
+  cached_prompt_tokens: number
+  uncached_prompt_tokens: number
+  cache_hits: number
+  cache_misses: number
+  cache_unknown: number
   decode_tps_avg: number | null
   ttft_p95_ms: number | null
+}
+
+export interface LiveStream {
+  id: string
+  model: string
+  upstream: string
+  endpoint: EndpointName
+  phase: "waiting" | "streaming" | Outcome
+  elapsed_ms: number
+  ttft_ms: number | null
+  output_events: number
+  events_per_second: number | null
+  response_bytes: number
+  idle_ms: number | null
+}
+
+export interface LiveSnapshot {
+  active_count: number
+  waiting_count: number
+  streaming_count: number
+  items: LiveStream[]
+  recent: LiveStream[]
 }
 
 export class ApiError extends Error {
@@ -227,6 +266,7 @@ export const api = {
     request<ModelOut>(`/api/models/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
 
   // Stats
+  live: (signal?: AbortSignal) => request<LiveSnapshot>("/api/stats/live", { signal }),
   summary: (window: StatsWindow) => request<StatsSummary>(`/api/stats/summary?window=${window}`),
   series: (window: StatsWindow, by: "model" | "upstream") =>
     request<SeriesItem[]>(`/api/stats/series?window=${window}&by=${by}`),

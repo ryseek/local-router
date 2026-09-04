@@ -94,3 +94,64 @@
     @apply bg-background text-foreground;
   }
 }
+
+/* A packet traverses the response lane only when new generated output arrives. */
+.stream-track {
+  position: relative;
+  height: 12px;
+  margin-inline: 3px;
+  overflow: hidden;
+  background: linear-gradient(var(--border), var(--border)) center / 100% 1px no-repeat;
+}
+.stream-track-origin,
+.stream-track-destination {
+  position: absolute;
+  top: 4px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--muted-foreground);
+}
+.stream-track-origin { left: 0; }
+.stream-track-destination { right: 0; }
+.stream-track[data-phase="ok"] .stream-track-destination { background: var(--chart-2); }
+.stream-packet {
+  position: absolute;
+  inset: 0;
+  animation: stream-packet 800ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.stream-packet::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  left: 0;
+  width: 18px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--chart-2);
+}
+.stream-wait {
+  position: absolute;
+  top: 3px;
+  left: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--chart-3);
+  animation: stream-wait 1800ms ease-in-out infinite;
+}
+@keyframes stream-packet {
+  from { transform: translateX(0); opacity: 1; }
+  to { transform: translateX(100%); opacity: 0.3; }
+}
+@keyframes stream-wait {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+.live-activity[data-motion="false"] .stream-packet,
+.live-activity[data-motion="false"] .stream-wait { animation: none; }
+.live-activity[data-motion="false"] .stream-packet { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .stream-packet, .stream-wait { animation: none; }
+  .stream-packet { display: none; }
+}

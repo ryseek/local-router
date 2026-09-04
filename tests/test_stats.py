@@ -69,6 +69,13 @@ async def test_summary_exact_aggregates(client, add_request_log):
         "prompt_tokens": 0,
         "completion_tokens": 0,
         "reasoning_tokens": 0,
+        "prefill_tps_avg": None,
+        "uncached_prefill_tps_avg": None,
+        "cached_prompt_tokens": 0,
+        "uncached_prompt_tokens": 0,
+        "cache_hits": 0,
+        "cache_misses": 0,
+        "cache_unknown": 0,
         "decode_tps_avg": None,  # aggregates over empty windows are NULL -> null
         "ttft_p50_ms": None,
         "ttft_p95_ms": None,
@@ -105,6 +112,11 @@ async def test_series_by_model_1m_buckets(client, add_request_log):
     points = (await client.get("/api/stats/series?window=1h&by=model")).json()
     for p in points:
         p["bucket"] = datetime.fromisoformat(p["bucket"])
+        assert p.pop("cache_unknown") == p["requests"]
+        for key in ("cache_hits", "cache_misses", "cached_prompt_tokens", "uncached_prompt_tokens"):
+            assert p.pop(key) == 0
+        assert p.pop("prefill_tps_avg") is None
+        assert p.pop("uncached_prefill_tps_avg") is None
     assert points == [
         {
             "bucket": base - timedelta(minutes=8),

@@ -1,317 +1,166 @@
-import { useState } from "react"
+import { useState, type ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Legend,
-  Line,
-  LineChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts"
+import { Link } from "react-router"
+import { ArrowUpRight, RefreshCw } from "lucide-react"
+import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
 import { api, type SeriesItem, type StatsWindow } from "@/lib/api"
 import { int, ms, tokPerSec } from "@/lib/format"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Button } from "@/components/ui/button"
+import { LiveActivity } from "@/components/live-activity"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 
-const WINDOWS: StatsWindow[] = ["1h", "24h", "7d"]
-const PALETTE = [
-  "var(--chart-1)",
-  "var(--chart-2)",
-  "var(--chart-3)",
-  "var(--chart-4)",
-  "var(--chart-5)",
-]
-
+const WINDOWS: StatsWindow[] = ["1h", "24h", "7d", "30d"]
+const PALETTE = ["var(--chart-2)", "var(--chart-3)", "var(--chart-1)", "var(--chart-4)", "var(--chart-5)"]
 type ChartRow = Record<string, string | number | null>
+type Metric = "requests" | "prefill_tps_avg" | "uncached_prefill_tps_avg" | "decode_tps_avg" | "ttft_p95_ms"
 
-/** Pivot series items into one row per bucket, keyed by `<metric>:<series_name>`. */
-function pivotSeries(items: SeriesItem[]): { rows: ChartRow[]; names: string[] } {
+function pivotSeries(items: SeriesItem[], metric: Metric) {
   const buckets = new Map<string, ChartRow>()
-  const names = new Set<string>()
-  for (const it of items) {
-    names.add(it.series_name)
-    let row = buckets.get(it.bucket)
-    if (!row) {
-      row = { bucket: it.bucket }
-      buckets.set(it.bucket, row)
-    }
-    row[`req:${it.series_name}`] = it.requests
-    row[`decode:${it.series_name}`] = it.decode_tps_avg
-    row[`ttft:${it.series_name}`] = it.ttft_p95_ms
+  const names = [...new Set(items.map((item) => item.series_name))].sort()
+  for (const item of items) {
+    // Prefix keys to keep arbitrary upstream/model names separate from the axis key.
+    const row = buckets.get(item.bucket) ?? { bucket: item.bucket }
+    row[`series:${item.series_name}`] = item[metric]
+    buckets.set(item.bucket, row)
   }
-  const rows = [...buckets.values()].sort((a, b) =>
-    String(a.bucket).localeCompare(String(b.bucket)),
-  )
-  return { rows, names: [...names].sort() }
+  return { rows: [...buckets.values()].sort((a, b) => String(a.bucket).localeCompare(String(b.bucket))), names }
 }
 
-function bucketTick(bucket: string, window: StatsWindow): string {
-  const d = new Date(bucket)
-  if (window === "7d" || window === "30d")
-    return d.toLocaleDateString(undefined, { month: "short", day: "numeric" })
-  return d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })
+const tooltipStyle = { background: "var(--popover)", border: "1px solid var(--border)", borderRadius: "var(--radius)", color: "var(--popover-foreground)", fontSize: 12 }
+
+function Trend({ items, metric, window, empty }: { items: SeriesItem[]; metric: Metric; window: StatsWindow; empty: string }) {
+  const { rows, names } = pivotSeries(items, metric)
+  if (!items.some((item) => item[metric] != null)) return <div className="flex h-52 items-center justify-center px-6 text-center text-sm text-muted-foreground">{empty}</div>
+  const format = metric === "requests" ? int : metric === "ttft_p95_ms" ? ms : tokPerSec
+  const axes = <>
+    <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" vertical={false} />
+    <XAxis dataKey="bucket" minTickGap={32} tickMargin={10} tick={{ fontSize: 11, fill: "var(--muted-foreground)" }} axisLine={false} tickLine={false}
+      tickFormatter={(value: string) => new Date(value).toLocaleString(undefined, window === "7d" || window === "30d" ? { month: "short", day: "numeric" } : { hour: "2-digit", minute: "2-digit" })} />
+    <YAxis width={metric === "ttft_p95_ms" ? 68 : 54} tick={{ fontSize: 11, fill: "var(--muted-foreground)" }} axisLine={false} tickLine={false} allowDecimals={metric !== "requests"} tickFormatter={(value: number) => metric === "ttft_p95_ms" ? ms(value) : int(value)} />
+    <Tooltip contentStyle={tooltipStyle} labelFormatter={(value) => new Date(String(value)).toLocaleString()} formatter={(value, name) => [format(Number(value)), String(name)]} />
+    <Legend wrapperStyle={{ fontSize: 12, paddingTop: 16, overflowWrap: "anywhere" }} />
+  </>
+  return <div className="h-60 min-w-0" role="img" aria-label={`${metric === "requests" ? "Request volume" : metric.replaceAll("_", " ")} over time for ${names.join(", ")}`}>
+    <ResponsiveContainer width="100%" height="100%">
+      {metric === "requests" ? <BarChart data={rows} margin={{ top: 8, right: 8, left: 0, bottom: 4 }}>{axes}{names.map((name, i) => <Bar key={name} name={name} dataKey={`series:${name}`} stackId="requests" fill={PALETTE[i % PALETTE.length]} maxBarSize={20} isAnimationActive={false} />)}</BarChart>
+        : <LineChart data={rows} margin={{ top: 8, right: 8, left: 0, bottom: 4 }}>{axes}{names.map((name, i) => <Line key={name} name={name} dataKey={`series:${name}`} stroke={PALETTE[i % PALETTE.length]} strokeWidth={2} dot={{ r: 3, strokeWidth: 0 }} activeDot={{ r: 5 }} connectNulls={false} isAnimationActive={false} />)}</LineChart>}
+    </ResponsiveContainer>
+  </div>
 }
 
-const tooltipStyle = {
-  background: "var(--popover)",
-  border: "1px solid var(--border)",
-  borderRadius: "var(--radius)",
-  color: "var(--popover-foreground)",
-  fontSize: 12,
-} as const
+function Stat({ label, value, detail }: { label: string; value: ReactNode; detail: ReactNode }) {
+  return <div className="min-w-0 px-4 py-5 sm:px-5">
+    <dt className="text-sm text-muted-foreground">{label}</dt>
+    <dd className="mt-2 text-2xl font-semibold tracking-tight tabular-nums">{value}</dd>
+    <dd className="mt-1 text-xs text-muted-foreground">{detail}</dd>
+  </div>
+}
 
 export default function Dashboard() {
   const [window, setWindow] = useState<StatsWindow>("24h")
-
-  const summaryQ = useQuery({
-    queryKey: ["stats", "summary", window],
-    queryFn: () => api.summary(window),
-    refetchInterval: 10_000,
-  })
-  const seriesQ = useQuery({
-    queryKey: ["stats", "series", window, "model"],
-    queryFn: () => api.series(window, "model"),
-    refetchInterval: 10_000,
-  })
-
+  const [by, setBy] = useState<"model" | "upstream">("model")
+  const [prefill, setPrefill] = useState<"uncached_prefill_tps_avg" | "prefill_tps_avg">("uncached_prefill_tps_avg")
+  const summaryQ = useQuery({ queryKey: ["stats", "summary", window], queryFn: () => api.summary(window), refetchInterval: 10_000 })
+  const seriesQ = useQuery({ queryKey: ["stats", "series", window, by], queryFn: () => api.series(window, by), refetchInterval: 10_000 })
   const s = summaryQ.data
-  const { rows, names } = pivotSeries(seriesQ.data ?? [])
-  const loading = summaryQ.isPending || seriesQ.isPending
+  const items = seriesQ.data ?? []
   const failed = summaryQ.isError || seriesQ.isError
-  const empty = !loading && !failed && rows.length === 0
+  const known = s ? s.cache_hits + s.cache_misses : 0
+  const knownTokens = s ? s.cached_prompt_tokens + s.uncached_prompt_tokens : 0
+  const reuse = s && knownTokens > 0 ? s.cached_prompt_tokens / knownTokens * 100 : null
+  const loading = <Skeleton className="h-8 w-24" />
+  const refresh = () => { void summaryQ.refetch(); void seriesQ.refetch() }
 
-  return (
-    <div className="flex flex-col gap-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight">Dashboard</h1>
-          <p className="text-sm text-muted-foreground">Live request telemetry across all upstreams.</p>
-        </div>
-        <Tabs value={window} onValueChange={(v) => setWindow(v as StatsWindow)}>
-          <TabsList>
-            {WINDOWS.map((w) => (
-              <TabsTrigger key={w} value={w}>
-                {w}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
+  return <div className="mx-auto flex max-w-screen-2xl flex-col gap-6">
+    <header className="flex flex-wrap items-center justify-between gap-4">
+      <div>
+        <h1 className="text-2xl font-semibold tracking-tight">Dashboard</h1>
+        <p className="mt-1 text-sm text-muted-foreground">Traffic, token reuse, and inference performance.</p>
       </div>
-
-      {failed && (
-        <Card>
-          <CardContent className="pt-6 text-sm text-destructive">
-            Failed to load stats: {(summaryQ.error ?? seriesQ.error)?.message}
-          </CardContent>
-        </Card>
-      )}
-
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
-        <Card>
-          <CardHeader className="pb-2">
-            <CardDescription>Requests</CardDescription>
-            <CardTitle className="text-2xl">{s ? int(s.requests) : <Skeleton className="h-8 w-16" />}</CardTitle>
-          </CardHeader>
-        </Card>
-        <Card>
-          <CardHeader className="pb-2">
-            <CardDescription>Error rate</CardDescription>
-            <CardTitle className="text-2xl">
-              {s ? (
-                s.requests > 0 ? (
-                  <>
-                    {((s.errors / s.requests) * 100).toFixed(1)}%{" "}
-                    <span className="text-sm font-normal text-muted-foreground">({int(s.errors)})</span>
-                  </>
-                ) : (
-                  "—"
-                )
-              ) : (
-                <Skeleton className="h-8 w-16" />
-              )}
-            </CardTitle>
-          </CardHeader>
-        </Card>
-        <Card>
-          <CardHeader className="pb-2">
-            <CardDescription>Tokens in / out</CardDescription>
-            <CardTitle className="text-2xl">
-              {s ? (
-                <>
-                  {int(s.prompt_tokens)} / {int(s.completion_tokens)}
-                </>
-              ) : (
-                <Skeleton className="h-8 w-28" />
-              )}
-            </CardTitle>
-            <p className="text-xs text-muted-foreground">{s ? `reasoning ${int(s.reasoning_tokens)}` : ""}</p>
-          </CardHeader>
-        </Card>
-        <Card>
-          <CardHeader className="pb-2">
-            <CardDescription>Avg decode</CardDescription>
-            <CardTitle className="text-2xl">
-              {s ? tokPerSec(s.decode_tps_avg) : <Skeleton className="h-8 w-20" />}
-            </CardTitle>
-          </CardHeader>
-        </Card>
-        <Card>
-          <CardHeader className="pb-2">
-            <CardDescription>TTFT p95</CardDescription>
-            <CardTitle className="text-2xl">
-              {s ? ms(s.ttft_p95_ms) : <Skeleton className="h-8 w-20" />}
-            </CardTitle>
-          </CardHeader>
-        </Card>
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="text-xs text-muted-foreground" role="status">{failed ? "Refresh failed" : summaryQ.isPending ? "Connecting…" : "Refreshes every 10s"}</span>
+        <div className="flex rounded-lg bg-muted p-1" aria-label="Time window">
+          {WINDOWS.map((value) => <Button key={value} size="sm" variant={window === value ? "secondary" : "ghost"} aria-pressed={window === value} className={window === value ? "bg-background shadow-none" : "text-muted-foreground"} onClick={() => setWindow(value)}>{value}</Button>)}
+        </div>
       </div>
+    </header>
 
-      {loading && !failed && (
-        <div className="grid gap-4 xl:grid-cols-2">
-          {[0, 1, 2].map((i) => (
-            <Skeleton key={i} className="h-80 rounded-xl" />
-          ))}
+    {failed && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/40 p-4 text-sm">
+      <p>Couldn’t refresh telemetry. {s ? "Showing the last available data." : (summaryQ.error ?? seriesQ.error)?.message}</p>
+      <Button variant="outline" size="sm" onClick={refresh}><RefreshCw className="size-4" /> Retry</Button>
+    </div>}
+
+    <LiveActivity />
+
+    <dl className="grid grid-cols-2 divide-x divide-border overflow-hidden rounded-xl border bg-card lg:grid-cols-3 2xl:grid-cols-6">
+      <Stat label="Requests" value={s ? int(s.requests) : summaryQ.isPending ? loading : "—"} detail={s ? `${int(s.ok)} completed · ${int(s.cancelled)} cancelled` : "Across all upstreams"} />
+      <Stat label="Error rate" value={s ? s.requests ? `${(s.errors / s.requests * 100).toFixed(1)}%` : "—" : summaryQ.isPending ? loading : "—"} detail={s ? `${int(s.errors)} errors` : "Request outcomes"} />
+      <Stat label="Tokens in / out" value={s ? `${int(s.prompt_tokens)} / ${int(s.completion_tokens)}` : summaryQ.isPending ? loading : "—"} detail={s ? `${int(s.reasoning_tokens)} reasoning tokens` : "Prompt / completion"} />
+      <Stat label="Prefill speed" value={s ? tokPerSec(s.uncached_prefill_tps_avg) : summaryQ.isPending ? loading : "—"} detail="Uncached tokens/s · estimate" />
+      <Stat label="Decode speed" value={s ? tokPerSec(s.decode_tps_avg) : summaryQ.isPending ? loading : "—"} detail="Average output tokens/s" />
+      <Stat label="Time to first token" value={s ? ms(s.ttft_p95_ms) : summaryQ.isPending ? loading : "—"} detail="p95 · streaming requests" />
+    </dl>
+
+    {s?.requests === 0 && <div className="rounded-xl border border-dashed p-6">
+      <h2 className="font-medium">No request history in this window</h2>
+      <p className="mt-1 text-sm text-muted-foreground">Requests appear in these charts after they finish. Send a request to <code>/v1</code> or choose a wider time window.</p>
+      <Link to="/upstreams" className="mt-3 inline-flex items-center gap-1 text-sm underline underline-offset-4">Manage upstreams <ArrowUpRight className="size-4" /></Link>
+    </div>}
+
+    <section className="grid gap-5 xl:grid-cols-2" aria-label="Prefill and cache efficiency">
+      <Card className="gap-4 shadow-none">
+        <CardHeader className="flex flex-wrap items-start justify-between gap-3">
+          <div><CardTitle>Prefill speed</CardTitle><CardDescription className="mt-1">{prefill === "uncached_prefill_tps_avg" ? "Fresh prompt work, excluding cached tokens" : "Total prompt tokens, including cache reuse"}</CardDescription></div>
+          <div className="flex rounded-md bg-muted p-1" aria-label="Prefill measurement">
+            <Button size="sm" variant="ghost" aria-pressed={prefill === "uncached_prefill_tps_avg"} className={prefill === "uncached_prefill_tps_avg" ? "bg-background" : "text-muted-foreground"} onClick={() => setPrefill("uncached_prefill_tps_avg")}>Uncached</Button>
+            <Button size="sm" variant="ghost" aria-pressed={prefill === "prefill_tps_avg"} className={prefill === "prefill_tps_avg" ? "bg-background" : "text-muted-foreground"} onClick={() => setPrefill("prefill_tps_avg")}>Effective</Button>
+          </div>
+        </CardHeader>
+        <CardContent>
+          {seriesQ.isPending ? <Skeleton className="h-60 w-full" /> : <Trend items={items} metric={prefill} window={window} empty={prefill === "uncached_prefill_tps_avg" ? "No cache-aware samples yet. Try Effective to see total prompt throughput." : "Prefill appears after a streaming request produces output."} />}
+          <p className="mt-4 border-t pt-3 text-xs leading-relaxed text-muted-foreground">{prefill === "uncached_prefill_tps_avg" ? "Uncached tokens ÷ time to first token. An end-to-end estimate that includes queueing and network time." : "Prompt tokens ÷ time to first token. Cache reuse can make this much higher than fresh prefill speed."}</p>
+        </CardContent>
+      </Card>
+      <Card className="gap-4 shadow-none">
+        <CardHeader><CardTitle>Prompt cache</CardTitle><CardDescription>See how much input your upstreams reuse.</CardDescription></CardHeader>
+        <CardContent className="flex flex-1 flex-col gap-5">
+          <div className="flex items-baseline justify-between gap-2"><span className="text-sm text-muted-foreground">Token reuse</span><strong className="text-3xl font-semibold tracking-tight tabular-nums">{reuse == null ? "—" : `${reuse.toFixed(1)}%`}</strong></div>
+          <div className="flex h-3 overflow-hidden rounded-sm bg-muted" role="img" aria-label={reuse == null ? "Cache token reuse unknown" : `${reuse.toFixed(1)} percent of reported prompt tokens reused`}>
+            {reuse != null && <><div style={{ width: `${reuse}%`, background: "var(--chart-2)" }} /><div className="flex-1" style={{ background: "var(--chart-3)" }} /></>}
+          </div>
+          <dl className="grid grid-cols-2 gap-4 text-sm">
+            <div><dt className="flex items-center gap-2 text-muted-foreground"><span className="size-2 rounded-full bg-chart-2" />Cache hit tokens</dt><dd className="mt-1 text-xl font-medium tabular-nums">{known ? int(s?.cached_prompt_tokens) : "—"}</dd></div>
+            <div><dt className="flex items-center gap-2 text-muted-foreground"><span className="size-2 rounded-full bg-chart-3" />Cache miss tokens</dt><dd className="mt-1 text-xl font-medium tabular-nums">{known ? int(s?.uncached_prompt_tokens) : "—"}</dd></div>
+          </dl>
+          <dl className="grid grid-cols-3 gap-2 border-y py-4 text-sm">
+            <div><dt className="text-muted-foreground">Hit requests</dt><dd className="mt-1 font-semibold tabular-nums">{s ? int(s.cache_hits) : "—"}</dd></div>
+            <div><dt className="text-muted-foreground">Miss requests</dt><dd className="mt-1 font-semibold tabular-nums">{s ? int(s.cache_misses) : "—"}</dd></div>
+            <div><dt className="text-muted-foreground">Unknown</dt><dd className="mt-1 font-semibold tabular-nums">{s ? int(s.cache_unknown) : "—"}</dd></div>
+          </dl>
+          <p className="mt-auto text-xs leading-relaxed text-muted-foreground">{known ? `${int(known)} of ${int(s?.requests)} requests report cache usage. A hit means at least one prompt token was reused; misses report zero.` : "Cache usage hasn’t been reported in this window. Your upstream must include cached token counts in its usage response. Missing data and older requests stay unknown."}</p>
+        </CardContent>
+      </Card>
+    </section>
+
+    <section aria-labelledby="traffic-heading" className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 id="traffic-heading" className="text-lg font-semibold tracking-tight">Traffic & latency</h2>
+        <div className="flex items-center gap-3">
+          <label className="flex items-center gap-2 text-sm text-muted-foreground">Group by<select value={by} onChange={(event) => setBy(event.target.value as typeof by)} className="min-h-9 rounded-md border bg-background px-2 text-foreground focus-visible:outline-2 focus-visible:outline-ring"><option value="model">Model</option><option value="upstream">Upstream</option></select></label>
+          <Link to="/requests" className="inline-flex items-center gap-1 text-sm underline underline-offset-4">Requests <ArrowUpRight className="size-4" /></Link>
         </div>
-      )}
-      {empty && (
-        <Card>
-          <CardContent className="py-12 text-center text-sm text-muted-foreground">
-            No requests recorded in the last {window}. Point a client at <code>/v1</code> to see traffic here.
-          </CardContent>
-        </Card>
-      )}
-      {!loading && !failed && rows.length > 0 && (
-        <div className="grid gap-4 xl:grid-cols-2">
-          <Card>
-            <CardHeader>
-              <CardTitle>Requests per bucket</CardTitle>
-              <CardDescription>Stacked by model</CardDescription>
-            </CardHeader>
-            <CardContent className="h-72">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={rows}>
-                  <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" vertical={false} />
-                  <XAxis
-                    dataKey="bucket"
-                    tickFormatter={(v: string) => bucketTick(v, window)}
-                    tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
-                    stroke="var(--border)"
-                  />
-                  <YAxis
-                    tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
-                    stroke="var(--border)"
-                    allowDecimals={false}
-                    width={36}
-                  />
-                  <Tooltip
-                    contentStyle={tooltipStyle}
-                    labelFormatter={(v) => new Date(String(v)).toLocaleString()}
-                  />
-                  <Legend />
-                  {names.map((name, i) => (
-                    <Bar
-                      key={name}
-                      name={name}
-                      dataKey={`req:${name}`}
-                      stackId="requests"
-                      fill={PALETTE[i % PALETTE.length]}
-                      maxBarSize={24}
-                    />
-                  ))}
-                </BarChart>
-              </ResponsiveContainer>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardHeader>
-              <CardTitle>Decode speed</CardTitle>
-              <CardDescription>Average decode t/s per bucket, by model</CardDescription>
-            </CardHeader>
-            <CardContent className="h-72">
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={rows}>
-                  <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" vertical={false} />
-                  <XAxis
-                    dataKey="bucket"
-                    tickFormatter={(v: string) => bucketTick(v, window)}
-                    tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
-                    stroke="var(--border)"
-                  />
-                  <YAxis
-                    tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
-                    stroke="var(--border)"
-                    width={44}
-                    tickFormatter={(v: number) => int(v)}
-                  />
-                  <Tooltip
-                    contentStyle={tooltipStyle}
-                    labelFormatter={(v) => new Date(String(v)).toLocaleString()}
-                    formatter={(value, name) => [tokPerSec(Number(value)), String(name).replace("decode:", "")]}
-                  />
-                  <Legend />
-                  {names.map((name, i) => (
-                    <Line
-                      key={name}
-                      name={name}
-                      dataKey={`decode:${name}`}
-                      stroke={PALETTE[i % PALETTE.length]}
-                      strokeWidth={2}
-                      dot={false}
-                      connectNulls
-                    />
-                  ))}
-                </LineChart>
-              </ResponsiveContainer>
-            </CardContent>
-          </Card>
-          <Card className="xl:col-span-2">
-            <CardHeader>
-              <CardTitle>Time to first token</CardTitle>
-              <CardDescription>p95 TTFT (ms) per bucket, by model</CardDescription>
-            </CardHeader>
-            <CardContent className="h-72">
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={rows}>
-                  <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" vertical={false} />
-                  <XAxis
-                    dataKey="bucket"
-                    tickFormatter={(v: string) => bucketTick(v, window)}
-                    tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
-                    stroke="var(--border)"
-                  />
-                  <YAxis
-                    tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
-                    stroke="var(--border)"
-                    width={44}
-                    tickFormatter={(v: number) => ms(v)}
-                  />
-                  <Tooltip
-                    contentStyle={tooltipStyle}
-                    labelFormatter={(v) => new Date(String(v)).toLocaleString()}
-                    formatter={(value, name) => [ms(Number(value)), String(name).replace("ttft:", "")]}
-                  />
-                  <Legend />
-                  {names.map((name, i) => (
-                    <Line
-                      key={name}
-                      name={name}
-                      dataKey={`ttft:${name}`}
-                      stroke={PALETTE[i % PALETTE.length]}
-                      strokeWidth={2}
-                      dot={false}
-                      connectNulls
-                    />
-                  ))}
-                </LineChart>
-              </ResponsiveContainer>
-            </CardContent>
-          </Card>
-        </div>
-      )}
-    </div>
-  )
+      </div>
+      <div className="grid gap-5 lg:grid-cols-2">
+        {([
+          ["Request volume", "Requests per interval", "requests"],
+          ["Decode speed", "Average output tokens/s", "decode_tps_avg"],
+          ["Time to first token", "p95 latency to generated output", "ttft_p95_ms"],
+        ] as const).map(([title, description, metric], index) => <Card key={metric} className={`gap-4 shadow-none ${index === 0 ? "lg:col-span-2" : ""}`}>
+          <CardHeader><CardTitle>{title}</CardTitle><CardDescription>{description} · by {by}</CardDescription></CardHeader>
+          <CardContent>{seriesQ.isPending ? <Skeleton className="h-60 w-full" /> : <Trend items={items} metric={metric} window={window} empty={failed ? "Telemetry unavailable. Retry the refresh above." : "No measurements in this time window yet."} />}</CardContent>
+        </Card>)}
+      </div>
+    </section>
+  </div>
 }

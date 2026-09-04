@@ -113,6 +113,9 @@ class RequestLog(Base):
     status_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     prompt_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    cached_prompt_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    uncached_prompt_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    uncached_prefill_tps: Mapped[float | None] = mapped_column(Float, nullable=True)
     completion_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     reasoning_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     token_source: Mapped[str] = mapped_column(
