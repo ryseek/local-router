@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, field_validator
 
-REASONING_LEVELS = ("minimal", "low", "medium", "high")
+REASONING_LEVELS = ("minimal", "low", "medium", "high", "xhigh", "max")
 
 
 def _normalize_base_url(value: str) -> str:
@@ -84,7 +84,7 @@ class ModelPatch(BaseModel):
     def _check_levels(cls, v: list[str] | None) -> list[str] | None:
         if v is not None and not set(v) <= set(REASONING_LEVELS):
             raise ValueError(
-                "reasoning_levels must be a subset of minimal,low,medium,high"
+                f"reasoning_levels must be a subset of {','.join(REASONING_LEVELS)}"
             )
         return v
 

@@ -1,7 +1,14 @@
 /** Typed fetch client — mirrors the backend (admin + stats) response shapes exactly. */
 
-export type ReasoningLevel = "minimal" | "low" | "medium" | "high"
-export const REASONING_LEVELS: ReasoningLevel[] = ["minimal", "low", "medium", "high"]
+export type ReasoningLevel = "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
+export const REASONING_LEVELS: ReasoningLevel[] = [
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+]
 
 export type StatsWindow = "1h" | "24h" | "7d" | "30d"
 export type EndpointName = "chat" | "responses"

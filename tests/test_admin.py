@@ -269,14 +269,14 @@ async def test_model_catalog_list_and_patch(client, add_model, add_upstream):
         json={
             "context_length": 8192,
             "supports_vision": True,
-            "reasoning_levels": ["minimal", "low", "medium", "high"],
+            "reasoning_levels": ["minimal", "low", "medium", "high", "xhigh", "max"],
         },
     )
     assert resp.status_code == 200
     out = resp.json()
     assert out["context_length"] == 8192
     assert out["supports_vision"] is True
-    assert out["reasoning_levels"] == ["minimal", "low", "medium", "high"]
+    assert out["reasoning_levels"] == ["minimal", "low", "medium", "high", "xhigh", "max"]
     assert out["upstream_name"] == "cat-up"
 
     # context_length is nullable: null clears it
