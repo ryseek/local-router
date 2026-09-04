@@ -1,3 +1,426 @@
-from fastapi import APIRouter
+"""POST /v1/chat/completions — and the shared proxy pipeline responses.py reuses.
 
+Contract (plan Phase 2): buffered JSON parse; typed read of `model`/`stream`
+only, everything else passed through untouched; `stream_options.include_usage`
+injected for streams unless the client set it; auth comes solely from the
+registered upstream's api_key. Every outcome — ok / client_error /
+router_error / upstream_error / cancelled — lands in request_logs; stream
+recording lives in the pump generator's `finally` so client disconnects count.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import json
+import logging
+import time
+import uuid
+from typing import Any, Callable, Literal
+
+import anyio
+import httpx
+from fastapi import APIRouter, Request
+from fastapi.responses import Response, StreamingResponse
+from pydantic import BaseModel, ConfigDict, ValidationError
+
+from ..db import session_scope
+from ..errors import RouterError, openai_error
+from ..resolve import resolve
+from .metrics import write_request_log
+from .sse import SseScanner, normalize_usage
+from .tokens import count_images, estimate_completion, estimate_prompt
+
+logger = logging.getLogger("app.proxy.chat")
 router = APIRouter()
+
+ERROR_BODY_LIMIT = 500
+
+EndpointKind = Literal["chat", "responses"]
+
+
+@dataclasses.dataclass(frozen=True)
+class EndpointSpec:
+    kind: EndpointKind
+    path: str
+    adapter: str
+    required_field: str  # "messages" | "input"
+    inject_stream_options: bool
+
+    @property
+    def is_responses(self) -> bool:
+        return self.kind == "responses"
+
+
+_CHAT = EndpointSpec(
+    kind="chat",
+    path="/v1/chat/completions",
+    adapter="chat",
+    required_field="messages",
+    inject_stream_options=True,
+)
+
+
+class _ProxyBody(BaseModel):
+    """Typed read of the only fields the router itself needs."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    model: str
+    stream: bool = False
+
+
+@router.post("/chat/completions")
+async def chat_completions(request: Request) -> Response:
+    return await proxy_request(request, _CHAT)
+
+
+async def proxy_request(request: Request, spec: EndpointSpec) -> Response:
+    t0 = time.monotonic()
+    ua = request.headers.get("user-agent")
+
+    raw = await request.body()
+    try:
+        body = json.loads(raw)
+        if not isinstance(body, dict):
+            raise ValueError("body must be a JSON object")
+    except Exception:
+        await _reject(
+            t0,
+            spec,
+            requested_model="",
+            stream=False,
+            ua=ua,
+            outcome="router_error",
+            error="Invalid JSON in request body",
+        )
+        raise RouterError(400, "Invalid JSON in request body")
+
+    try:
+        parsed = _ProxyBody.model_validate(body)
+    except ValidationError:
+        msg = "Missing or invalid 'model': a non-empty string is required"
+        await _reject(
+            t0,
+            spec,
+            requested_model=body.get("model") if isinstance(body.get("model"), str) else "",
+            stream=False,
+            ua=ua,
+            outcome="client_error",
+            error=msg,
+        )
+        raise RouterError(400, msg)
+
+    stream = parsed.stream
+    prompt_src = body.get(spec.required_field)
+    reasoning_effort = body.get("reasoning_effort")
+    base: dict[str, Any] = dict(
+        endpoint=spec.kind,
+        requested_model=parsed.model,
+        stream=stream,
+        modality="image" if count_images(prompt_src) > 0 else "text",
+        reasoning_effort=reasoning_effort if isinstance(reasoning_effort, str) else None,
+        client=ua,
+    )
+
+    if not _required_field_ok(prompt_src, spec):
+        msg = f"'{spec.required_field}' is required"
+        await write_request_log(
+            t0=t0,
+            outcome="client_error",
+            status_code=400,
+            error=msg,
+            token_source="none",
+            **base,
+        )
+        raise RouterError(400, msg)
+
+    try:
+        async with session_scope() as session:
+            upstream, client = await resolve(request.app, session, parsed.model)
+    except RouterError as exc:
+        await write_request_log(
+            t0=t0,
+            outcome="router_error",
+            status_code=exc.status_code,
+            error=exc.message,
+            token_source="none",
+            **base,
+        )
+        raise
+    upstream_id: uuid.UUID = upstream.id
+    upstream_name: str = upstream.name
+
+    headers = {"content-type": "application/json"}
+    if upstream.api_key:
+        headers["authorization"] = f"Bearer {upstream.api_key}"
+
+    payload = raw
+    if stream and spec.inject_stream_options and "stream_options" not in body:
+        payload = json.dumps(
+            {**body, "stream_options": {"include_usage": True}}, ensure_ascii=False
+        ).encode("utf-8")
+
+    kwargs = dict(
+        t0=t0,
+        spec=spec,
+        base=base,
+        prompt_src=prompt_src,
+        upstream_id=upstream_id,
+        upstream_name=upstream_name,
+        client=client,
+        headers=headers,
+        payload=payload,
+    )
+    if stream:
+        return await _handle_stream(**kwargs)
+    return await _handle_nonstream(**kwargs)
+
+
+# -- shared helpers ---------------------------------------------------------
+
+
+def _required_field_ok(value: Any, spec: EndpointSpec) -> bool:
+    if spec.is_responses:
+        return isinstance(value, (str, list))  # responses take a string or array
+    return isinstance(value, list)
+
+
+async def _reject(
+    t0: float,
+    spec: EndpointSpec,
+    *,
+    requested_model: str,
+    stream: bool,
+    ua: str | None,
+    outcome: str,
+    error: str,
+    modality: str = "text",
+    reasoning_effort: str | None = None,
+) -> None:
+    await write_request_log(
+        t0=t0,
+        endpoint=spec.kind,
+        requested_model=requested_model,
+        stream=stream,
+        outcome=outcome,
+        status_code=400,
+        error=error,
+        token_source="none",
+        modality=modality,
+        reasoning_effort=reasoning_effort,
+        client=ua,
+    )
+
+
+def _finalize_tokens(
+    spec: EndpointSpec,
+    prompt_src: Any,
+    usage: dict | None,
+    completion_text: str,
+) -> tuple[int | None, int | None, int | None, str]:
+    """Upstream usage wins; missing pieces are estimated. Never both-NULL on ok."""
+    p = usage.get("prompt_tokens") if usage else None
+    c = usage.get("completion_tokens") if usage else None
+    r = usage.get("reasoning_tokens") if usage else None
+    if p is not None and c is not None:
+        return p, c, r, "upstream"
+    source = "estimated" if p is None and c is None else "mixed"
+    if p is None:
+        p = estimate_prompt(prompt_src, is_responses=spec.is_responses)
+    if c is None:
+        c = estimate_completion(completion_text)
+    return p, c, r, source
+
+
+def _completion_text_from_json(obj: Any, spec: EndpointSpec) -> str:
+    if not isinstance(obj, dict):
+        return ""
+    if spec.is_responses:
+        texts: list[str] = []
+        output = obj.get("output")
+        if isinstance(output, list):
+            for item in output:
+                content = item.get("content") if isinstance(item, dict) else None
+                if isinstance(content, list):
+                    texts.extend(
+                        part["text"]
+                        for part in content
+                        if isinstance(part, dict) and isinstance(part.get("text"), str)
+                    )
+        return "".join(texts)
+    choices = obj.get("choices")
+    if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+        message = choices[0].get("message")
+        if isinstance(message, dict) and isinstance(message.get("content"), str):
+            return message["content"]
+    return ""
+
+
+async def _upstream_connect_error(t0: float, base: dict, upstream_id: uuid.UUID, upstream_name: str, exc: Exception) -> Response:
+    timeout = isinstance(exc, httpx.TimeoutException)
+    status = 504 if timeout else 502
+    err_type = "timeout" if timeout else "upstream_error"
+    msg = ("Upstream request timed out: " if timeout else "Upstream request failed: ") + f"{type(exc).__name__}: {exc}"
+    await write_request_log(
+        t0=t0,
+        outcome="upstream_error",
+        status_code=status,
+        error=msg[:ERROR_BODY_LIMIT],
+        token_source="none",
+        upstream_id=upstream_id,
+        upstream_name=upstream_name,
+        **base,
+    )
+    return openai_error(status, msg, err_type)
+
+
+# -- non-stream --------------------------------------------------------------
+
+
+async def _handle_nonstream(
+    *,
+    t0: float,
+    spec: EndpointSpec,
+    base: dict,
+    prompt_src: Any,
+    upstream_id: uuid.UUID,
+    upstream_name: str,
+    client: httpx.AsyncClient,
+    headers: dict,
+    payload: bytes,
+) -> Response:
+    try:
+        upstream_resp = await client.post(spec.path, content=payload, headers=headers)
+    except httpx.HTTPError as exc:
+        return await _upstream_connect_error(t0, base, upstream_id, upstream_name, exc)
+
+    status = upstream_resp.status_code
+    content = upstream_resp.content
+    if 200 <= status < 300:
+        try:
+            obj = json.loads(content)
+        except ValueError:
+            obj = None
+        usage = None
+        if isinstance(obj, dict) and isinstance(obj.get("usage"), dict):
+            usage = normalize_usage(obj["usage"], spec.adapter)
+        p, c, r, source = _finalize_tokens(
+            spec, prompt_src, usage, _completion_text_from_json(obj, spec)
+        )
+        outcome: str | None = "ok"
+        error: str | None = None
+    else:
+        p = c = r = None
+        source = "none"
+        outcome = "upstream_error"
+        error = content.decode("utf-8", "replace")[:ERROR_BODY_LIMIT]
+
+    await write_request_log(
+        t0=t0,
+        outcome=outcome,
+        status_code=status,
+        error=error,
+        prompt_tokens=p,
+        completion_tokens=c,
+        reasoning_tokens=r,
+        token_source=source,
+        upstream_id=upstream_id,
+        upstream_name=upstream_name,
+        **base,
+    )
+    return Response(
+        content=content,
+        status_code=status,
+        media_type=upstream_resp.headers.get("content-type"),
+    )
+
+
+# -- stream ------------------------------------------------------------------
+
+
+async def _handle_stream(
+    *,
+    t0: float,
+    spec: EndpointSpec,
+    base: dict,
+    prompt_src: Any,
+    upstream_id: uuid.UUID,
+    upstream_name: str,
+    client: httpx.AsyncClient,
+    headers: dict,
+    payload: bytes,
+) -> Response:
+    try:
+        upstream_req = client.build_request("POST", spec.path, content=payload, headers=headers)
+        upstream_resp = await client.send(upstream_req, stream=True)
+    except httpx.HTTPError as exc:
+        return await _upstream_connect_error(t0, base, upstream_id, upstream_name, exc)
+
+    if upstream_resp.status_code >= 400:
+        # Typical JSON error body: pass through status + bytes + content-type.
+        content = await upstream_resp.aread()
+        await upstream_resp.aclose()
+        await write_request_log(
+            t0=t0,
+            outcome="upstream_error",
+            status_code=upstream_resp.status_code,
+            error=content.decode("utf-8", "replace")[:ERROR_BODY_LIMIT],
+            token_source="none",
+            upstream_id=upstream_id,
+            upstream_name=upstream_name,
+            **base,
+        )
+        return Response(
+            content=content,
+            status_code=upstream_resp.status_code,
+            media_type=upstream_resp.headers.get("content-type"),
+        )
+
+    scanner = SseScanner(spec.adapter)
+
+    async def pump():
+        outcome: str = "ok"
+        error: str | None = None
+        try:
+            async for chunk in upstream_resp.aiter_raw():
+                scanner.feed(chunk)
+                yield chunk
+        except (asyncio.CancelledError, GeneratorExit):
+            outcome = "cancelled"
+            raise
+        except httpx.HTTPError as exc:
+            outcome = "upstream_error"
+            error = f"Upstream stream failed: {type(exc).__name__}: {exc}"[:ERROR_BODY_LIMIT]
+            raise
+        except Exception as exc:
+            outcome = "router_error"
+            error = f"{type(exc).__name__}: {exc}"[:ERROR_BODY_LIMIT]
+            raise
+        finally:
+            # Records on success, upstream errors, AND client disconnects.
+            with anyio.CancelScope(shield=True):
+                await upstream_resp.aclose()
+                metrics = scanner.metrics()
+                p, c, r, source = _finalize_tokens(
+                    spec, prompt_src, metrics.usage, metrics.completion_text
+                )
+                await write_request_log(
+                    t0=t0,
+                    outcome=outcome,
+                    status_code=upstream_resp.status_code,
+                    error=error,
+                    prompt_tokens=p,
+                    completion_tokens=c,
+                    reasoning_tokens=r,
+                    token_source=source,
+                    first_data_at=metrics.first_data_at,
+                    upstream_id=upstream_id,
+                    upstream_name=upstream_name,
+                    **base,
+                )
+
+    return StreamingResponse(
+        pump(),
+        media_type=upstream_resp.headers.get("content-type") or "text/event-stream",
+    )

@@ -92,6 +92,8 @@ class RequestLog(Base):
         ),
         CheckConstraint("modality IN ('text','image')", name="ck_request_logs_modality"),
         Index("ix_request_logs_created_at", "created_at"),
+        Index("ix_request_logs_requested_model", "requested_model"),
+        Index("ix_request_logs_upstream_id", "upstream_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -122,3 +124,4 @@ class RequestLog(Base):
     decode_tps: Mapped[float | None] = mapped_column(Float, nullable=True)
     modality: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'text'"))
     reasoning_effort: Mapped[str | None] = mapped_column(Text, nullable=True)
+    client: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -1,0 +1,229 @@
+/** Typed fetch client — mirrors the backend (admin + stats) response shapes exactly. */
+
+export type ReasoningLevel = "minimal" | "low" | "medium" | "high"
+export const REASONING_LEVELS: ReasoningLevel[] = ["minimal", "low", "medium", "high"]
+
+export type StatsWindow = "1h" | "24h" | "7d" | "30d"
+export type EndpointName = "chat" | "responses"
+export type Outcome = "ok" | "cancelled" | "upstream_error" | "client_error" | "router_error"
+export type TokenSource = "upstream" | "estimated" | "mixed" | "none"
+export type Modality = "text" | "image"
+
+export interface ModelOut {
+  id: string
+  model_id: string
+  context_length: number | null
+  supports_vision: boolean
+  reasoning_levels: ReasoningLevel[]
+  discovered_at: string | null
+}
+
+/** GET /api/models — flat catalog row (ModelOut + upstream attribution). */
+export interface AdminModelOut extends ModelOut {
+  upstream_id: string
+  upstream_name: string
+}
+
+/** GET /api/upstreams item. Never exposes the api key — only has_api_key. */
+export interface UpstreamOut {
+  id: string
+  name: string
+  base_url: string
+  has_api_key: boolean
+  enabled: boolean
+  created_at: string
+  models: ModelOut[]
+}
+
+export interface UpstreamCreate {
+  name: string
+  base_url: string
+  api_key?: string | null
+  enabled?: boolean
+}
+
+export interface UpstreamPatch {
+  name?: string
+  base_url?: string
+  api_key?: string | null
+  enabled?: boolean
+}
+
+export interface ModelPatch {
+  context_length?: number | null
+  supports_vision?: boolean
+  reasoning_levels?: ReasoningLevel[]
+}
+
+export interface HealthResult {
+  ok: boolean
+  latency_ms: number
+  error?: string | null
+}
+
+export interface DiscoverResult {
+  ok: boolean
+  added: string[]
+  updated: string[]
+  removed: string[]
+  error?: string | null
+}
+
+/** One row of request_logs (GET /api/requests*). */
+export interface RequestLog {
+  id: string
+  created_at: string
+  endpoint: EndpointName
+  requested_model: string
+  upstream_id: string | null
+  upstream_name: string | null
+  stream: boolean
+  outcome: Outcome
+  status_code: number | null
+  error: string | null
+  prompt_tokens: number | null
+  completion_tokens: number | null
+  reasoning_tokens: number | null
+  token_source: TokenSource
+  ttft_ms: number | null
+  duration_ms: number
+  prefill_tps: number | null
+  decode_tps: number | null
+  modality: Modality
+  reasoning_effort: string | null
+  client?: string | null
+}
+
+export interface RequestsPage {
+  items: RequestLog[]
+  next_cursor: string | null
+}
+
+export interface RequestFilters {
+  limit?: number
+  cursor?: string
+  model?: string
+  upstream_id?: string
+  outcome?: Outcome | ""
+  endpoint?: EndpointName | ""
+  stream?: boolean
+  modality?: Modality | ""
+}
+
+/** GET /api/stats/summary */
+export interface StatsSummary {
+  requests: number
+  ok: number
+  errors: number
+  cancelled: number
+  prompt_tokens: number
+  completion_tokens: number
+  reasoning_tokens: number
+  decode_tps_avg: number | null
+  ttft_p50_ms: number | null
+  ttft_p95_ms: number | null
+  duration_p95_ms: number | null
+}
+
+/** One point of GET /api/stats/series (bucketed by minute/hour, named by model or upstream). */
+export interface SeriesItem {
+  bucket: string
+  series_name: string
+  requests: number
+  prompt_tokens: number
+  completion_tokens: number
+  decode_tps_avg: number | null
+  ttft_p95_ms: number | null
+}
+
+export class ApiError extends Error {
+  status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.name = "ApiError"
+    this.status = status
+  }
+}
+
+function extractMessage(body: unknown, status: number, statusText: string): string {
+  if (body && typeof body === "object") {
+    const b = body as Record<string, unknown>
+    // OpenAI error shape: {"error": {"message", "type", "code"}}
+    const err = b["error"]
+    if (err && typeof err === "object") {
+      const msg = (err as Record<string, unknown>)["message"]
+      if (typeof msg === "string" && msg) return msg
+    }
+    // FastAPI validation shape: {"detail": str | array}
+    const detail = b["detail"]
+    if (typeof detail === "string" && detail) return detail
+    if (Array.isArray(detail) && detail.length > 0) {
+      const first = detail[0] as Record<string, unknown>
+      const loc = Array.isArray(first["loc"]) ? first["loc"].slice(1).join(".") : ""
+      const msg = typeof first["msg"] === "string" ? (first["msg"] as string) : ""
+      return loc ? `${loc}: ${msg}` : msg
+    }
+  }
+  if (typeof body === "string" && body) return body
+  return `HTTP ${status} ${statusText}`.trim()
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    ...init,
+    headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
+  })
+  let body: unknown = null
+  const text = await res.text()
+  if (text) {
+    try {
+      body = JSON.parse(text)
+    } catch {
+      body = text
+    }
+  }
+  if (!res.ok) throw new ApiError(res.status, extractMessage(body, res.status, res.statusText))
+  return body as T
+}
+
+
+function requestsQuery(filters: RequestFilters): string {
+  const params = new URLSearchParams()
+  if (filters.limit) params.set("limit", String(filters.limit))
+  if (filters.cursor) params.set("cursor", filters.cursor)
+  if (filters.model) params.set("model", filters.model)
+  if (filters.upstream_id) params.set("upstream_id", filters.upstream_id)
+  if (filters.outcome) params.set("outcome", filters.outcome)
+  if (filters.endpoint) params.set("endpoint", filters.endpoint)
+  if (filters.stream !== undefined) params.set("stream", String(filters.stream))
+  if (filters.modality) params.set("modality", filters.modality)
+  const q = params.toString()
+  return q ? `?${q}` : ""
+}
+
+export const api = {
+  // Admin: upstreams
+  listUpstreams: () => request<UpstreamOut[]>("/api/upstreams"),
+  createUpstream: (body: UpstreamCreate) =>
+    request<UpstreamOut>("/api/upstreams", { method: "POST", body: JSON.stringify(body) }),
+  updateUpstream: (id: string, body: UpstreamPatch) =>
+    request<UpstreamOut>(`/api/upstreams/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  deleteUpstream: (id: string) => request<void>(`/api/upstreams/${id}`, { method: "DELETE" }),
+  checkHealth: (id: string) =>
+    request<HealthResult>(`/api/upstreams/${id}/health`, { method: "POST" }),
+  discover: (id: string) =>
+    request<DiscoverResult>(`/api/upstreams/${id}/discover`, { method: "POST" }),
+
+  // Admin: model catalog
+  listModels: () => request<AdminModelOut[]>("/api/models"),
+  patchModel: (id: string, body: ModelPatch) =>
+    request<ModelOut>(`/api/models/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+
+  // Stats
+  summary: (window: StatsWindow) => request<StatsSummary>(`/api/stats/summary?window=${window}`),
+  series: (window: StatsWindow, by: "model" | "upstream") =>
+    request<SeriesItem[]>(`/api/stats/series?window=${window}&by=${by}`),
+  listRequests: (filters: RequestFilters) =>
+    request<RequestsPage>(`/api/requests${requestsQuery(filters)}`),
+  getRequest: (id: string) => request<RequestLog>(`/api/requests/${id}`),
+}

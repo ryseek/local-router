@@ -34,3 +34,6 @@ asyncio_mode = "auto"
 
 [tool.coverage.run]
 source = ["app"]
+# Python 3.13 C tracer misses greenlet continuations (SQLAlchemy async);
+# sys.monitoring-based core measures them.
+core = "sysmon"

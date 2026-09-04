@@ -95,7 +95,7 @@ class _ChunkStream(httpx.AsyncByteStream):
             yield chunk
 
 
-def make_upstream_transport(
+def _build_upstream_transport(
     chunks: list[bytes] | None = None,
     json_body: dict | None = None,
     status: int = 200,
@@ -141,7 +141,7 @@ def make_upstream_transport(
 
 @pytest.fixture
 def make_upstream_transport():
-    return make_upstream_transport
+    return _build_upstream_transport
 
 
 @pytest.fixture

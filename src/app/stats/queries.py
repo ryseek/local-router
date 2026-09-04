@@ -1,0 +1,117 @@
+"""Read-only SQL aggregation over request_logs (stats API backend)."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import select, text, tuple_
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql import Select
+
+from ..models import RequestLog
+
+# window -> (lookback, bucket width in seconds)
+WINDOWS: dict[str, tuple[timedelta, int]] = {
+    "1h": (timedelta(hours=1), 60),
+    "24h": (timedelta(hours=24), 300),
+    "7d": (timedelta(days=7), 3600),
+    "30d": (timedelta(days=30), 3600),
+}
+
+_ERROR_OUTCOMES = ("upstream_error", "client_error", "router_error")
+
+
+def _cutoff(window: str) -> datetime:
+    lookback, _width = WINDOWS[window]
+    return datetime.now(timezone.utc) - lookback
+
+
+async def summary(session: AsyncSession, window: str) -> dict:
+    """Counts + sums + percentile_cont aggregates (NULL-aware).
+
+    percentile_cont/avg ignore NULLs and return NULL for an empty window;
+    token sums treat NULL as 0 via COALESCE.
+    """
+    sql = """
+        SELECT
+            count(*)                                                        AS requests,
+            count(*) FILTER (WHERE outcome = 'ok')                          AS ok,
+            count(*) FILTER (WHERE outcome = ANY(:errors))                  AS errors,
+            count(*) FILTER (WHERE outcome = 'cancelled')                   AS cancelled,
+            COALESCE(sum(prompt_tokens), 0)                                 AS prompt_tokens,
+            COALESCE(sum(completion_tokens), 0)                             AS completion_tokens,
+            COALESCE(sum(reasoning_tokens), 0)                              AS reasoning_tokens,
+            avg(decode_tps)                                                 AS decode_tps_avg,
+            percentile_cont(0.5)  WITHIN GROUP (ORDER BY ttft_ms)           AS ttft_p50_ms,
+            percentile_cont(0.95) WITHIN GROUP (ORDER BY ttft_ms)           AS ttft_p95_ms,
+            percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms)       AS duration_p95_ms
+        FROM request_logs
+        WHERE created_at >= :cutoff
+    """
+    result = await session.execute(
+        text(sql), {"cutoff": _cutoff(window), "errors": list(_ERROR_OUTCOMES)}
+    )
+    return dict(result.mappings().one())
+
+
+async def series(session: AsyncSession, window: str, by: str) -> list[dict]:
+    """Time-bucketed per-model / per-upstream aggregates.
+
+    Bucket = epoch-floor to the window's width (1m / 5m / 1h). Epoch math on a
+    timestamptz is inherently UTC-aligned: identical to date_trunc for 1m/1h and
+    extends correctly to the 5m width date_trunc cannot express.
+    """
+    _lookback, width = WINDOWS[window]
+    name_expr = (
+        "requested_model" if by == "model" else "COALESCE(upstream_name, '(deleted)')"
+    )
+    sql = f"""
+        SELECT
+            to_timestamp(floor(extract(epoch FROM created_at) / :width) * :width) AS bucket,
+            {name_expr}                                            AS series_name,
+            count(*)                                               AS requests,
+            COALESCE(sum(prompt_tokens), 0)                        AS prompt_tokens,
+            COALESCE(sum(completion_tokens), 0)                    AS completion_tokens,
+            avg(decode_tps)                                        AS decode_tps_avg,
+            percentile_cont(0.95) WITHIN GROUP (ORDER BY ttft_ms) AS ttft_p95_ms
+        FROM request_logs
+        WHERE created_at >= :cutoff
+        GROUP BY bucket, series_name
+        ORDER BY bucket, series_name
+    """
+    result = await session.execute(
+        text(sql), {"cutoff": _cutoff(window), "width": width}
+    )
+    return [dict(r) for r in result.mappings()]
+
+
+def requests_query(
+    *,
+    model: str | None,
+    upstream_id,
+    outcome: str | None,
+    endpoint: str | None,
+    stream: bool | None,
+    modality: str | None,
+    cursor: tuple[datetime, object] | None,
+    limit: int,
+) -> Select:
+    """Keyset-paginated (created_at, id) DESC request-log page, as an ORM Select."""
+    stmt = select(RequestLog)
+    if model is not None:
+        stmt = stmt.where(RequestLog.requested_model == model)
+    if upstream_id is not None:
+        stmt = stmt.where(RequestLog.upstream_id == upstream_id)
+    if outcome is not None:
+        stmt = stmt.where(RequestLog.outcome == outcome)
+    if endpoint is not None:
+        stmt = stmt.where(RequestLog.endpoint == endpoint)
+    if stream is not None:
+        stmt = stmt.where(RequestLog.stream == stream)
+    if modality is not None:
+        stmt = stmt.where(RequestLog.modality == modality)
+    if cursor is not None:
+        stmt = stmt.where(
+            tuple_(RequestLog.created_at, RequestLog.id) < tuple_(*cursor)
+        )
+    return stmt.order_by(RequestLog.created_at.desc(), RequestLog.id.desc()).limit(limit)

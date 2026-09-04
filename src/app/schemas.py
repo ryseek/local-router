@@ -1,0 +1,177 @@
+"""Pydantic request/response models for the admin + stats APIs.
+
+Shapes mirror the plan contract exactly:
+- UpstreamOut exposes `has_api_key` — the key itself is never serialized.
+- Base URLs are normalized (trailing `/` stripped) and must be http(s) here,
+  so both create and patch paths validate in one place (422 on failure).
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from urllib.parse import urlsplit
+
+from pydantic import BaseModel, ConfigDict, field_validator
+
+REASONING_LEVELS = ("minimal", "low", "medium", "high")
+
+
+def _normalize_base_url(value: str) -> str:
+    stripped = value.rstrip("/")
+    parts = urlsplit(stripped)
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        raise ValueError("base_url must be an absolute http(s) URL")
+    return stripped
+
+
+# ---------------------------------------------------------------- admin: upstreams
+
+
+class UpstreamCreate(BaseModel):
+    name: str
+    base_url: str
+    api_key: str | None = None
+    enabled: bool = True
+
+    @field_validator("base_url")
+    @classmethod
+    def _check_base_url(cls, v: str) -> str:
+        return _normalize_base_url(v)
+
+
+class UpstreamPatch(BaseModel):
+    """Partial update; `api_key: null` clears the key (model_fields_set distinguishes
+    'absent' from 'explicit null')."""
+
+    name: str | None = None
+    base_url: str | None = None
+    api_key: str | None = None
+    enabled: bool | None = None
+
+    @field_validator("base_url")
+    @classmethod
+    def _check_base_url(cls, v: str | None) -> str | None:
+        return None if v is None else _normalize_base_url(v)
+
+
+class ModelOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    model_id: str
+    context_length: int | None
+    supports_vision: bool
+    reasoning_levels: list[str]
+    discovered_at: datetime | None
+
+
+class ModelCatalogOut(ModelOut):
+    upstream_id: uuid.UUID
+    upstream_name: str
+
+
+class ModelPatch(BaseModel):
+    """Partial capability update; null on a non-nullable column is rejected in the
+    endpoint, `reasoning_levels` must be a subset here (422)."""
+
+    context_length: int | None = None
+    supports_vision: bool | None = None
+    reasoning_levels: list[str] | None = None
+
+    @field_validator("reasoning_levels")
+    @classmethod
+    def _check_levels(cls, v: list[str] | None) -> list[str] | None:
+        if v is not None and not set(v) <= set(REASONING_LEVELS):
+            raise ValueError(
+                "reasoning_levels must be a subset of minimal,low,medium,high"
+            )
+        return v
+
+
+class UpstreamOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    base_url: str
+    has_api_key: bool
+    enabled: bool
+    created_at: datetime
+    models: list[ModelOut] = []
+
+
+class HealthResult(BaseModel):
+    ok: bool
+    latency_ms: int | None = None
+    error: str | None = None
+
+
+class DiscoverResult(BaseModel):
+    ok: bool
+    added: list[str] = []
+    updated: list[str] = []
+    removed: list[str] = []
+    error: str | None = None
+
+
+# ---------------------------------------------------------------- request logs
+
+
+class RequestLogOut(BaseModel):
+    """Every request_logs column, ORM order. UUIDs/datetimes serialize to JSON
+    strings by pydantic."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    created_at: datetime
+    endpoint: str
+    requested_model: str
+    upstream_id: uuid.UUID | None
+    upstream_name: str | None
+    stream: bool
+    outcome: str
+    status_code: int | None
+    error: str | None
+    prompt_tokens: int | None
+    completion_tokens: int | None
+    reasoning_tokens: int | None
+    token_source: str
+    ttft_ms: int | None
+    duration_ms: int
+    prefill_tps: float | None
+    decode_tps: float | None
+    modality: str
+    reasoning_effort: str | None
+    client: str | None
+
+
+class RequestLogPage(BaseModel):
+    items: list[RequestLogOut]
+    next_cursor: str | None
+
+
+# ---------------------------------------------------------------- stats
+
+
+class StatsSummary(BaseModel):
+    requests: int
+    ok: int
+    errors: int
+    cancelled: int
+    prompt_tokens: int
+    completion_tokens: int
+    reasoning_tokens: int
+    decode_tps_avg: float | None
+    ttft_p50_ms: float | None
+    ttft_p95_ms: float | None
+    duration_p95_ms: float | None
+
+
+class SeriesPoint(BaseModel):
+    bucket: datetime
+    series_name: str
+    requests: int
+    prompt_tokens: int
+    completion_tokens: int
+    decode_tps_avg: float | None
+    ttft_p95_ms: float | None
