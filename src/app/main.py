@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from .config import Settings, get_settings
 from .errors import install_handlers
@@ -52,7 +55,35 @@ def create_app(
     async def health() -> dict:
         return {"status": "ok"}
 
+    _mount_static(app, settings)
+
     return app
+
+
+def _mount_static(app: FastAPI, settings: Settings) -> None:
+    """Serve the built SPA: /assets mount + catch-all index.html fallback."""
+    static_dir = Path(settings.static_dir)
+    index = static_dir / "index.html"
+    if not index.exists():
+        @app.get("/")
+        async def frontend_missing() -> dict:
+            return {"detail": "frontend not built; run make build-web"}
+        return
+
+    assets = static_dir / "assets"
+    if assets.is_dir():
+        app.mount("/assets", StaticFiles(directory=assets), name="assets")
+
+    root = static_dir.resolve()
+
+    @app.get("/{full_path:path}")
+    async def spa_fallback(full_path: str):
+        if full_path.startswith(("api/", "v1/")):
+            raise HTTPException(status_code=404)
+        candidate = (root / full_path).resolve()
+        if full_path and candidate.is_file() and candidate.is_relative_to(root):
+            return FileResponse(candidate)
+        return FileResponse(index)
 
 
 app = create_app()
