@@ -436,7 +436,9 @@ async def _open_stream(
             # the upstream Content-Encoding header.
             async for chunk in upstream_resp.aiter_bytes():
                 scanner.feed(chunk)
-                live.update(live_id, size=len(chunk), first_token_at=scanner.first_token_at, output_events=scanner.output_events)
+                live.update(live_id, size=len(chunk), first_token_at=scanner.first_token_at,
+                            output_events=scanner.output_events, output_tokens=scanner.output_tokens,
+                            has_live_usage=scanner.has_live_usage)
                 yield chunk
         except (asyncio.CancelledError, GeneratorExit):
             outcome = "cancelled"
@@ -451,7 +453,9 @@ async def _open_stream(
             raise
         finally:
             metrics = scanner.metrics()
-            live.update(live_id, size=0, first_token_at=metrics.first_token_at, output_events=scanner.output_events)
+            live.update(live_id, size=0, first_token_at=metrics.first_token_at,
+                        output_events=scanner.output_events, output_tokens=scanner.output_tokens,
+                        has_live_usage=scanner.has_live_usage)
             live.finish(live_id, outcome)
             # Records on success, upstream errors, AND client disconnects.
             with anyio.CancelScope(shield=True):

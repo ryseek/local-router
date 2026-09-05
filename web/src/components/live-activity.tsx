@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Activity, Check, CirclePause, Play, RefreshCw, X } from "lucide-react"
 import { api, type LiveStream } from "@/lib/api"
-import { int, ms } from "@/lib/format"
+import { int, ms, tokPerSec } from "@/lib/format"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { RollingNumber } from "@/components/rolling-number"
 
 const PHASES: Record<LiveStream["phase"], string> = {
   waiting: "Waiting for output",
@@ -17,6 +18,8 @@ const PHASES: Record<LiveStream["phase"], string> = {
 }
 
 function StreamRow({ item }: { item: LiveStream }) {
+  const hasTokens = item.output_tokens != null
+  const rate = hasTokens ? item.tokens_per_second : item.events_per_second
   const active = item.phase === "waiting" || item.phase === "streaming"
   const flowing = item.phase === "streaming" && item.idle_ms != null && item.idle_ms < 1500
   const status = item.phase === "streaming" && item.idle_ms != null && item.idle_ms >= 3000
@@ -59,11 +62,13 @@ function StreamRow({ item }: { item: LiveStream }) {
           <dd className="mt-1 font-medium tabular-nums">{ms(item.ttft_ms)}</dd>
         </div>
         <div>
-          <dt className="text-muted-foreground">Output events</dt>
-          <dd className="mt-1 font-medium tabular-nums">
-            {int(item.output_events)}
-            {item.events_per_second != null && (
-              <span className="ml-1 font-normal text-muted-foreground">· {item.events_per_second.toFixed(1)}/s</span>
+          <dt className="text-muted-foreground">{hasTokens ? "Output tokens" : "Output events"}</dt>
+          <dd className="mt-1 flex flex-wrap items-baseline gap-x-1 font-medium tabular-nums">
+            {int(item.output_tokens ?? item.output_events)}
+            {rate != null && (
+              <span className="font-normal text-muted-foreground" title="Average since first generated output">
+                · {hasTokens ? tokPerSec(rate) : `${rate.toFixed(1)} events/s`}
+              </span>
             )}
           </dd>
         </div>
@@ -101,6 +106,11 @@ export function LiveActivity() {
   const data = query.data
   const rows = [...(data?.items ?? []), ...(data?.recent.slice(0, 3) ?? [])]
   const status = paused ? "Paused" : query.isError ? "Connection lost" : query.isPending ? "Connecting…" : "Updates every second"
+  const speedStatus = data?.token_speed_status === "warming"
+    ? "Measuring the first full second"
+    : data?.token_speed_status === "unavailable"
+      ? "Live token usage is unavailable for part of this interval"
+      : "Combined reported output in the last complete second, including requests that finished"
 
   return (
     <section
@@ -115,11 +125,24 @@ export function LiveActivity() {
             <Activity className="size-4 text-chart-2" /> Live streams
           </h2>
           {data && (
-            <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
-              <span><strong className="font-medium text-foreground tabular-nums">{data.active_count}</strong> active</span>
-              <span>{data.waiting_count} waiting</span>
-              <span>{data.streaming_count} streaming</span>
-            </p>
+            <dl className="flex flex-wrap items-center gap-x-6 gap-y-2">
+              <div className="flex items-baseline gap-2" title={speedStatus}>
+                <dt className="text-xs text-muted-foreground">Total speed</dt>
+                <dd className="flex items-baseline gap-1 text-lg font-medium tabular-nums">
+                  {data.total_tokens_per_second != null
+                    ? <RollingNumber value={data.total_tokens_per_second} animate={enabled && !query.isError} />
+                    : <span aria-label={speedStatus}>—</span>}
+                  <span className="text-xs font-normal text-muted-foreground">t/s</span>
+                </dd>
+                {data.total_tokens_per_second == null && (
+                  <span className="text-xs text-muted-foreground">{data.token_speed_status === "warming" ? "Measuring…" : "Usage unavailable"}</span>
+                )}
+              </div>
+              <div className="flex items-baseline gap-2" title="Requests in flight, including those waiting for output">
+                <dt className="text-xs text-muted-foreground">Active connections</dt>
+                <dd className="text-lg font-medium tabular-nums"><RollingNumber value={data.active_count} animate={enabled && !query.isError} /></dd>
+              </div>
+            </dl>
           )}
         </div>
         <div className="flex items-center gap-3">
@@ -155,7 +178,8 @@ export function LiveActivity() {
             <p className="pb-3 text-xs text-muted-foreground">Showing {data.items.length} of {data.active_count} active streams.</p>
           )}
           <p className="border-t py-3 text-xs leading-relaxed text-muted-foreground">
-            Motion follows received output. Each event is a text, reasoning, or tool-call update. Recent completions stay for up to 15 seconds.
+            Token counts come from the upstream. When unavailable, output events count text, reasoning, or tool-call updates.
+            {" "}Motion follows received output. Recent completions stay for up to 15 seconds.
           </p>
         </>
       )}

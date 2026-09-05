@@ -96,6 +96,18 @@
 }
 
 /* A packet traverses the response lane only when new generated output arrives. */
+.rolling-number { display: inline-flex; white-space: nowrap; }
+.rolling-digit {
+  display: inline-block;
+  position: relative;
+  overflow: hidden;
+  width: 1ch;
+  height: 1.5em;
+  line-height: 1.5;
+}
+.rolling-digit-current { display: block; }
+.rolling-digit-previous { position: absolute; inset: 0; opacity: 0; }
+
 .stream-track {
   position: relative;
   height: 12px;

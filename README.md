@@ -166,11 +166,44 @@ tests/          pytest suite (needs `make db-test`)
 
 The dashboard's **Live streams** panel polls `/api/stats/live` once per second.
 It shows requests waiting for their first generated output, active streams,
-elapsed time, TTFT, output event counts, and average events/second. An output
-event is a non-empty text, reasoning, refusal, or tool-call delta, **not a token**.
+elapsed time, TTFT, upstream-reported output tokens, and average tokens/second.
+The headline shows **Total speed (t/s)** and **Active connections**, with rolling
+digits and updates every second. Active connections counts all in-flight
+requests, including those waiting for output. Total speed sums reported token
+increases in the last complete one-second interval, including requests that
+finished in that interval; it is not the sum of per-request average speeds.
+Buckets follow server monotonic time and remain stable across multiple viewers.
+The first live usage report establishes a baseline; final-only usage is never
+treated as a burst of live generation. Speed shows unavailable for intervals
+without full token reporting, and zero for fully measured idle intervals.
+It measures received reports, so upstream/network buffering can produce bursts.
+
+If the upstream does not report token usage, the row shows output events and average
+events/second instead. An output event is a non-empty text, reasoning, refusal,
+or tool-call delta, **not a token**. No tokenizer estimates enter the live view.
+If usage arrives only at completion, the finished row switches to that final
+token total. Cancelled requests retain their last reported count.
 Motion follows received output; quiet streams show how long output has paused.
 The live view can be paused and automatically stops polling/animating when
 hidden or offscreen. Reduced-motion preferences disable the animation.
+
+For continuous per-request token counts on vLLM, either start it with
+`--enable-force-include-usage`, or supply these options in each streamed Chat
+Completions request:
+
+```json
+{"stream_options": {"include_usage": true, "continuous_usage_stats": true}}
+```
+
+The router preserves client-supplied options. It requests final usage when
+Chat Completions options are absent, but does not inject the vLLM-specific
+continuous option into requests for other compatible servers. Responses
+streams use the token total in `response.completed`. The live API adds nullable
+`output_tokens` and `tokens_per_second`; existing event fields remain available.
+Top-level `total_tokens_per_second` and `token_speed_status` expose the interval
+total and its availability (`warming`, `unavailable`, or `ready`). Row rates
+are averages since the first generated output, using the same
+`(output_tokens - 1) / generation_seconds` convention as request-log decode speed.
 
 Activity is metadata-only and held in memory, independent of database logging.
 The endpoint returns up to 50 active rows (counts include all active requests)

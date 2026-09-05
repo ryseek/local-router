@@ -217,6 +217,8 @@ export interface LiveStream {
   elapsed_ms: number
   ttft_ms: number | null
   output_events: number
+  output_tokens: number | null
+  tokens_per_second: number | null
   events_per_second: number | null
   response_bytes: number
   idle_ms: number | null
@@ -224,6 +226,8 @@ export interface LiveStream {
 
 export interface LiveSnapshot {
   active_count: number
+  total_tokens_per_second: number | null
+  token_speed_status: "warming" | "unavailable" | "ready"
   waiting_count: number
   streaming_count: number
   items: LiveStream[]
