@@ -86,7 +86,7 @@ async def test_stream_happy_path_passthrough_and_metrics(
     assert row.prefill_tps == pytest.approx(row.prompt_tokens / (row.ttft_ms / 1000))
     assert row.decode_tps > 0
     assert row.decode_tps == pytest.approx(
-        row.completion_tokens / ((row.duration_ms - row.ttft_ms) / 1000)
+        (row.completion_tokens - 1) / ((row.duration_ms - row.ttft_ms) / 1000)
     )
     assert row.error is None
 

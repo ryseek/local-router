@@ -65,6 +65,8 @@ class Model(Base):
     )
     model_id: Mapped[str] = mapped_column(Text, nullable=False)
     context_length: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    max_output_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    supports_tools: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     supports_vision: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
     )

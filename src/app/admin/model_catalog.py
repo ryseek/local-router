@@ -1,6 +1,6 @@
 """Model catalog: flat model list + manual capability edits (`/api/models`).
 
-Capabilities (vision / reasoning levels / context) are display metadata only —
+Capabilities and limits are discovery metadata —
 they never gate routing (see plan: avoids misconfiguration blocking valid traffic).
 """
 
@@ -34,6 +34,8 @@ async def _catalog_row(session: AsyncSession, model_id: uuid.UUID) -> ModelCatal
         id=model.id,
         model_id=model.model_id,
         context_length=model.context_length,
+        max_output_tokens=model.max_output_tokens,
+        supports_tools=model.supports_tools,
         supports_vision=model.supports_vision,
         reasoning_levels=model.reasoning_levels,
         discovered_at=model.discovered_at,
@@ -58,6 +60,8 @@ async def list_models(
                 id=model.id,
                 model_id=model.model_id,
                 context_length=model.context_length,
+                max_output_tokens=model.max_output_tokens,
+                supports_tools=model.supports_tools,
                 supports_vision=model.supports_vision,
                 reasoning_levels=model.reasoning_levels,
                 discovered_at=model.discovered_at,
@@ -84,8 +88,13 @@ async def patch_model(
         if required in fields and getattr(body, required) is None:
             raise RouterError(422, f"'{required}' cannot be null")
 
-    if "context_length" in fields:
-        model.context_length = body.context_length
+    context = body.context_length if "context_length" in fields else model.context_length
+    output = body.max_output_tokens if "max_output_tokens" in fields else model.max_output_tokens
+    if context is not None and output is not None and output > context:
+        raise RouterError(422, "Max output tokens cannot exceed context length")
+    for nullable in ("context_length", "max_output_tokens", "supports_tools"):
+        if nullable in fields:
+            setattr(model, nullable, getattr(body, nullable))
     if "supports_vision" in fields:
         model.supports_vision = bool(body.supports_vision)
     if "reasoning_levels" in fields:

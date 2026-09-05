@@ -1,0 +1,30 @@
+"""Historical derived rates are repaired without removing request telemetry."""
+import runpy
+from pathlib import Path
+
+import pytest
+from sqlalchemy import text
+
+from app.db import session_scope
+
+
+async def test_historical_decode_repair(monkeypatch, add_request_log, client):
+    probe = await add_request_log(stream=True, ttft_ms=970, duration_ms=971,
+                                  completion_tokens=1, prompt_tokens=3816, decode_tps=1000)
+    normal = await add_request_log(stream=True, ttft_ms=250, duration_ms=6250,
+                                   completion_tokens=61, decode_tps=61 / 6)
+    module = runpy.run_path(str(Path(__file__).parents[1] / "alembic/versions/0006_decode_interval.py"))
+    statements = []
+    monkeypatch.setattr(module["op"], "execute", statements.append)
+    module["upgrade"]()
+    async with session_scope() as session:
+        for sql in statements:
+            await session.execute(text(sql))
+    repaired = (await client.get(f"/api/requests/{probe.id}")).json()
+    assert repaired["decode_tps"] is None
+    assert repaired["prompt_tokens"] == 3816
+    assert repaired["completion_tokens"] == 1
+    assert (await client.get(f"/api/requests/{normal.id}")).json()["decode_tps"] == 10
+    stats = (await client.get("/api/stats/summary?window=1h")).json()
+    assert stats["requests"] == 2
+    assert stats["decode_tps_avg"] == pytest.approx(10)

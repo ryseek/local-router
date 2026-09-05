@@ -33,8 +33,10 @@ def compute_rates(
     """(prefill_tps, decode_tps) — only observable on a stream with ttft > 0.
 
     Effective prefill includes cached tokens. Cache-adjusted prefill is recorded
-    separately when cache usage is known. decode = completion_tokens /
-    (duration - ttft)_seconds. Non-stream rows keep both NULL.
+    separately when cache usage is known. The first output token is already
+    included in TTFT: decode = (completion_tokens - 1) / (duration - ttft)_seconds.
+    A one-token response has no observable decode interval. Non-stream rows
+    keep both NULL. Stream completion includes transport/cleanup overhead.
     """
     if not stream or not ttft_ms or ttft_ms <= 0:
         return None, None
@@ -45,8 +47,8 @@ def compute_rates(
     )
     decode = None
     decode_s = (duration_ms - ttft_ms) / 1000.0
-    if completion_tokens and completion_tokens > 0 and decode_s > 0:
-        decode = completion_tokens / decode_s
+    if completion_tokens and completion_tokens > 1 and decode_s > 0:
+        decode = (completion_tokens - 1) / decode_s
     return prefill, decode
 
 

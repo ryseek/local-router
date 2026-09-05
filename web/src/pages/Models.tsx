@@ -19,6 +19,7 @@ interface ModelGroup {
   vision: boolean
   levels: string[]
   context: number | null
+  output: number | null
 }
 
 /** Dedupe the flat catalog: one row per model_id, aggregating per-upstream metadata. */
@@ -27,7 +28,7 @@ function groupByModel(rows: AdminModelOut[]): ModelGroup[] {
   for (const row of rows) {
     let g = groups.get(row.model_id)
     if (!g) {
-      g = { model_id: row.model_id, upstreams: [], vision: false, levels: [], context: null }
+      g = { model_id: row.model_id, upstreams: [], vision: false, levels: [], context: null, output: null }
       groups.set(row.model_id, g)
     }
     if (!g.upstreams.includes(row.upstream_name)) g.upstreams.push(row.upstream_name)
@@ -36,6 +37,8 @@ function groupByModel(rows: AdminModelOut[]): ModelGroup[] {
       if (!g.levels.includes(level)) g.levels.push(level)
     if (row.context_length != null && (g.context == null || row.context_length > g.context))
       g.context = row.context_length
+    if (row.max_output_tokens != null && (g.output == null || row.max_output_tokens > g.output))
+      g.output = row.max_output_tokens
   }
   return [...groups.values()]
     .map((g) => ({ ...g, levels: REASONING_LEVELS.filter((l) => g.levels.includes(l)) }))
@@ -67,19 +70,20 @@ export default function Models() {
               <TableHead>Vision</TableHead>
               <TableHead>Reasoning levels</TableHead>
               <TableHead className="text-right">Context length</TableHead>
+              <TableHead className="text-right">Max output tokens</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {q.isPending && (
               <TableRow>
-                <TableCell colSpan={5}>
+                <TableCell colSpan={6}>
                   <Skeleton className="h-8 w-full" />
                 </TableCell>
               </TableRow>
             )}
             {!q.isPending && groups.length === 0 && !q.isError && (
               <TableRow>
-                <TableCell colSpan={5} className="py-10 text-center text-sm text-muted-foreground">
+                <TableCell colSpan={6} className="py-10 text-center text-sm text-muted-foreground">
                   No models in the catalog yet — add an upstream and run Discover.
                 </TableCell>
               </TableRow>
@@ -111,6 +115,7 @@ export default function Models() {
                   )}
                 </TableCell>
                 <TableCell className="text-right tabular-nums">{int(g.context)}</TableCell>
+                <TableCell className="text-right tabular-nums">{int(g.output)}</TableCell>
               </TableRow>
             ))}
           </TableBody>

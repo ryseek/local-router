@@ -68,6 +68,7 @@ function HealthChip({ upstreamId }: { upstreamId: string }) {
 function ModelCapsRow({ model }: { model: ModelOut }) {
   const queryClient = useQueryClient()
   const [ctx, setCtx] = useState(model.context_length?.toString() ?? "")
+  const [output, setOutput] = useState(model.max_output_tokens?.toString() ?? "")
 
   const patch = useMutation({
     mutationFn: (body: ModelPatch) => api.patchModel(model.id, body),
@@ -87,30 +88,52 @@ function ModelCapsRow({ model }: { model: ModelOut }) {
 
   const commitCtx = () => {
     const parsed = ctx.trim() === "" ? null : Number(ctx)
-    if (parsed !== null && (!Number.isFinite(parsed) || parsed <= 0)) {
+    if (parsed !== null && (!Number.isInteger(parsed) || parsed <= 0 || parsed > 2147483647)) {
       toast.error("Context length must be a positive integer")
+      setCtx(model.context_length?.toString() ?? "")
+      return
+    }
+    if (parsed !== null && model.max_output_tokens != null && parsed < model.max_output_tokens) {
+      toast.error("Context length cannot be smaller than max output tokens")
       setCtx(model.context_length?.toString() ?? "")
       return
     }
     if (parsed !== (model.context_length ?? null)) patch.mutate({ context_length: parsed })
   }
 
+  const commitOutput = () => {
+    const parsed = output.trim() === "" ? null : Number(output)
+    if (parsed !== null && (!Number.isInteger(parsed) || parsed <= 0 || parsed > 2147483647)) {
+      toast.error("Max output tokens must be a positive integer")
+      setOutput(model.max_output_tokens?.toString() ?? "")
+      return
+    }
+    if (parsed !== null && model.context_length != null && parsed > model.context_length) {
+      toast.error("Max output tokens cannot exceed context length")
+      setOutput(model.max_output_tokens?.toString() ?? "")
+      return
+    }
+    if (parsed !== (model.max_output_tokens ?? null)) patch.mutate({ max_output_tokens: parsed })
+  }
+
   return (
-    <div className="flex flex-wrap items-center gap-x-6 gap-y-2 py-2.5">
+    <div className="flex w-[calc(100vw-5rem)] flex-wrap items-center gap-x-6 gap-y-3 py-3 md:w-full">
       <div className="w-52 min-w-0 truncate font-medium" title={model.model_id}>
         {model.model_id}
       </div>
       <label className="flex items-center gap-2 text-sm text-muted-foreground">
         <Checkbox
+          disabled={patch.isPending}
           checked={model.supports_vision}
           onCheckedChange={(c) => patch.mutate({ supports_vision: c === true })}
         />
         vision
       </label>
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3" role="group" aria-label="Supported thinking levels">
         {REASONING_LEVELS.map((level) => (
           <label key={level} className="flex items-center gap-1.5 text-sm text-muted-foreground">
             <Checkbox
+              disabled={patch.isPending}
               checked={model.reasoning_levels.includes(level)}
               onCheckedChange={() => toggleLevel(level)}
             />
@@ -119,7 +142,7 @@ function ModelCapsRow({ model }: { model: ModelOut }) {
         ))}
       </div>
       <label className="flex items-center gap-2 text-sm text-muted-foreground">
-        context
+        Context tokens
         <Input
           value={ctx}
           onChange={(e) => setCtx(e.target.value)}
@@ -129,8 +152,35 @@ function ModelCapsRow({ model }: { model: ModelOut }) {
           }}
           placeholder="—"
           inputMode="numeric"
-          className="h-8 w-28"
+          className="h-9 w-32 text-base md:text-sm"
+          disabled={patch.isPending}
         />
+      </label>
+      <label className="flex items-center gap-2 text-sm text-muted-foreground">
+        Max output tokens
+        <Input
+          value={output}
+          onChange={(e) => setOutput(e.target.value)}
+          onBlur={commitOutput}
+          onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur() }}
+          placeholder="Unknown"
+          inputMode="numeric"
+          className="h-9 w-32 text-base md:text-sm"
+          disabled={patch.isPending}
+        />
+      </label>
+      <label className="flex items-center gap-2 text-sm text-muted-foreground">
+        Tool calling
+        <select
+          className="h-9 rounded-md border border-input bg-background px-2 text-base text-foreground md:text-sm"
+          value={model.supports_tools == null ? "unknown" : String(model.supports_tools)}
+          disabled={patch.isPending}
+          onChange={(e) => patch.mutate({ supports_tools: e.target.value === "unknown" ? null : e.target.value === "true" })}
+        >
+          <option value="unknown">Unknown</option>
+          <option value="true">Supported</option>
+          <option value="false">Unsupported</option>
+        </select>
       </label>
       <span className="ml-auto text-xs text-muted-foreground">
         {model.discovered_at ? `discovered ${ago(model.discovered_at)}` : "manual"}
@@ -299,10 +349,10 @@ export default function Upstreams() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
         <div>
           <h1 className="text-xl font-semibold tracking-tight">Upstreams</h1>
-          <p className="text-sm text-muted-foreground">Registered inference servers and their model catalogs.</p>
+          <p className="text-sm text-muted-foreground">Registered inference servers and their model catalogs. Limits and capabilities are advertised to connected agents.</p>
         </div>
         <Button onClick={() => setDialogTarget({ mode: "create" })}>
           <Plus /> Add upstream
@@ -419,7 +469,7 @@ export default function Upstreams() {
                           <div className="px-6 py-3">
                             <div className="flex flex-col divide-y divide-border/60">
                               {u.models.map((m) => (
-                                <ModelCapsRow key={m.id} model={m} />
+                                <ModelCapsRow key={`${m.id}:${m.context_length}:${m.max_output_tokens}`} model={m} />
                               ))}
                             </div>
                           </div>

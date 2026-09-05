@@ -27,7 +27,37 @@ curl -s -X POST localhost:8000/api/upstreams/<id>/discover   # sync model catalo
 Routing is by model name; several upstreams serving one model are
 round-robined. No failover — if the picked upstream errors, the request errors.
 Thinking depth (`reasoning_effort`, `chat_template_kwargs`, …) is pure
-pass-through; vision/reasoning capabilities in the catalog only annotate the UI.
+pass-through. Model limits and capabilities are advertised to connected agents;
+they do not reconfigure the inference server or gate requests in the router.
+
+`/v1/models` keeps OpenAI's `id`, `object`, `created`, and `owned_by` fields and
+adds optional discovery extensions (OpenAI does not standardize capability
+fields on its model object):
+
+| Configured metadata | Advertised fields |
+| --- | --- |
+| Context tokens | `context_length`, `max_model_len` |
+| Max output tokens | `max_output_tokens`, `max_completion_tokens`, `max_new_tokens`, `top_provider.max_completion_tokens` |
+| Vision | `supports_vision`, `input_modalities`, `architecture.input_modalities` |
+| Text output | `output_modalities`, `architecture.output_modalities` |
+| Thinking levels | `supports_reasoning`, `reasoning_levels`, `supported_reasoning_efforts`, `thinking.efforts` |
+| Tool calling | `supports_tools`, `supports_function_calling` |
+
+Edit these values under **Upstreams**. Output limits must fit the configured
+context window; leave them blank when unknown. Tool support can be Unknown,
+Supported, or Unsupported. Unknown output/tool fields are omitted from discovery;
+no model-specific defaults or pricing are invented. Recognized metadata is
+imported for newly discovered upstream models. Rediscovery preserves existing
+manual settings, including explicitly cleared fields. The response still has one
+entry per enabled upstream/model pair, so shared model IDs should have consistent
+capabilities across upstreams when clients deduplicate by ID.
+
+After changing metadata, refresh the client's discovery cache and restart
+existing sessions as needed (`omp models refresh` for Oh My Pi). OMP 18.1.10's
+`openai-models-list` discovery reads serving context and image modalities, but
+continues to infer output limits and thinking levels from its own model catalog.
+Those fields are advertised by the router for consumers that support them;
+exposing them does not make clients honor fields they do not parse.
 
 Try it without a real server: `uv run python scripts/demo_upstream.py` then
 register `http://host.docker.internal:9999` (or `http://127.0.0.1:9999` in dev).
@@ -54,7 +84,7 @@ make web-dev    # SPA on :5173 with /api + /v1 proxied to :8000
 | `uncached_prefill_tps` | Cache-adjusted estimate: `uncached_prompt_tokens / (ttft_ms/1000)`; NULL when cache usage or token timing is unavailable |
 | `cached_prompt_tokens` | Upstream-reported prompt tokens read from cache; NULL means unknown, 0 means an explicit miss |
 | `uncached_prompt_tokens` | Upstream prompt count minus cached tokens, only when valid cache usage is reported |
-| `decode_tps` | `completion_tokens / ((duration_ms − ttft_ms)/1000)` — streaming rows only |
+| `decode_tps` | `(completion_tokens − 1) / ((duration_ms − ttft_ms)/1000)` — streaming rows with at least two output tokens |
 | `token_source` | `upstream` = server `usage`; `estimated` = local tiktoken fallback (BPE counts are approximations); `mixed` = prompt upstream, completion estimated (stream cut before the usage chunk); `none` = no counts |
 | `outcome` | `ok`, `cancelled` (client disconnected), `upstream_error`, `client_error`, `router_error` |
 
@@ -145,3 +175,17 @@ throughput for the headline/chart, alongside **p95 TTFT**. API fields
 `uncached_prefill_tps_p50` and `prefill_tps_p50` are additive; the original `*_avg`
 fields remain available for existing consumers. Total prompt throughput includes
 cached tokens. Server cache counters never fill in unknown request cache data.
+
+## Decode measurement corrections
+
+The first generated token is included in TTFT, so decode throughput counts only
+subsequent output tokens. One-token responses have no observable decode rate and
+show as unavailable, even when a usage/termination event arrives a millisecond
+later. No arbitrary throughput ceiling is applied. This remains an end-to-end
+estimate: stream completion includes network and cleanup overhead, and batched
+output chunks are not individual token timestamps.
+
+Migration `0005` adds output/tool metadata. Migration `0006` recomputes previously
+stored decode rates from their original counts and timings, removing historical
+one-token spikes from charts and summaries without deleting request records.
+Run `alembic upgrade head` when deploying this version.

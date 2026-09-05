@@ -20,6 +20,8 @@ export interface ModelOut {
   id: string
   model_id: string
   context_length: number | null
+  max_output_tokens: number | null
+  supports_tools: boolean | null
   supports_vision: boolean
   reasoning_levels: ReasoningLevel[]
   discovered_at: string | null
@@ -58,6 +60,8 @@ export interface UpstreamPatch {
 
 export interface ModelPatch {
   context_length?: number | null
+  max_output_tokens?: number | null
+  supports_tools?: boolean | null
   supports_vision?: boolean
   reasoning_levels?: ReasoningLevel[]
 }

@@ -12,7 +12,7 @@ import uuid
 from datetime import datetime
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 REASONING_LEVELS = ("minimal", "low", "medium", "high", "xhigh", "max")
 
@@ -61,6 +61,8 @@ class ModelOut(BaseModel):
     id: uuid.UUID
     model_id: str
     context_length: int | None
+    max_output_tokens: int | None
+    supports_tools: bool | None
     supports_vision: bool
     reasoning_levels: list[str]
     discovered_at: datetime | None
@@ -75,7 +77,9 @@ class ModelPatch(BaseModel):
     """Partial capability update; null on a non-nullable column is rejected in the
     endpoint, `reasoning_levels` must be a subset here (422)."""
 
-    context_length: int | None = None
+    context_length: int | None = Field(default=None, gt=0, le=2147483647, strict=True)
+    max_output_tokens: int | None = Field(default=None, gt=0, le=2147483647, strict=True)
+    supports_tools: bool | None = None
     supports_vision: bool | None = None
     reasoning_levels: list[str] | None = None
 

@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..catalog import discovered_metadata
 from ..db import get_session
 from ..errors import RouterError
 from ..models import Model, Upstream
@@ -209,10 +210,12 @@ async def discover_models(
     if not isinstance(data, list):
         return DiscoverResult(ok=False, error="'data' missing from /v1/models response")
     requested: list[str] = []
+    metadata: dict[str, dict] = {}
     for item in data:
         if isinstance(item, dict) and isinstance(item.get("id"), str):
             if item["id"] not in requested:
                 requested.append(item["id"])
+                metadata[item["id"]] = discovered_metadata(item)
 
     result = await session.execute(
         select(Model).where(Model.upstream_id == upstream.id)
@@ -227,11 +230,11 @@ async def discover_models(
         row = existing.get(model_id)
         if row is None:
             session.add(
-                Model(upstream_id=upstream.id, model_id=model_id, discovered_at=now)
+                Model(upstream_id=upstream.id, model_id=model_id, discovered_at=now, **metadata[model_id])
             )
             added.append(model_id)
         else:
-            # Capabilities are manual metadata: only the discovery timestamp refreshes.
+            # Preserve existing manual settings; discovery seeds new models only.
             row.discovered_at = now
             updated.append(model_id)
 
