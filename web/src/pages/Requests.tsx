@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from "react"
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query"
+import { useRef, useState, type ReactNode } from "react"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { api, type Modality, type Outcome, type RequestFilters, type RequestLog } from "@/lib/api"
 import { ago, int, ms, tokPerSec } from "@/lib/format"
 import { Badge } from "@/components/ui/badge"
@@ -56,7 +56,7 @@ function FilterSelect({
     <div className="flex items-center gap-1.5">
       <span className="text-xs text-muted-foreground">{label}</span>
       <Select value={value} onValueChange={onChange}>
-        <SelectTrigger className="h-8 w-36" size="sm">
+        <SelectTrigger className="h-8 w-36" size="sm" aria-label={label}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -95,14 +95,20 @@ function Detail({ label, value }: { label: string; value: ReactNode }) {
 }
 
 export default function Requests() {
+  const queryClient = useQueryClient()
   const [filters, setFilters] = useState<FilterState>(defaultFilters)
   const [selected, setSelected] = useState<RequestLog | null>(null)
+  const [pageSize, setPageSize] = useState(50)
+  const [cursors, setCursors] = useState<(string | undefined)[]>([undefined])
+  const topRef = useRef<HTMLDivElement>(null)
+  const page = cursors.length
 
   const modelsQ = useQuery({ queryKey: ["models"], queryFn: () => api.listModels() })
   const upstreamsQ = useQuery({ queryKey: ["upstreams"], queryFn: () => api.listUpstreams() })
 
   const apiFilters: RequestFilters = {
-    limit: 50,
+    limit: pageSize,
+    cursor: cursors[page - 1],
     model: filters.model === ALL ? undefined : filters.model,
     upstream_id: filters.upstream === ALL ? undefined : filters.upstream,
     outcome: filters.outcome === ALL ? undefined : (filters.outcome as Outcome),
@@ -110,33 +116,37 @@ export default function Requests() {
     modality: filters.modality === ALL ? undefined : (filters.modality as Modality),
   }
 
-  const q = useInfiniteQuery({
+  const q = useQuery({
     queryKey: ["requests", apiFilters],
-    queryFn: ({ pageParam }) =>
-      api.listRequests({ ...apiFilters, cursor: pageParam as string | undefined }),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
+    queryFn: () => api.listRequests(apiFilters),
+    // Keep visited pages stable while inspecting history. Refresh returns to
+    // the latest requests explicitly, without shifting a page in the background.
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
   })
 
-  const items = q.data?.pages.flatMap((p) => p.items) ?? []
-  const { hasNextPage, isFetchingNextPage, fetchNextPage } = q
-
-  const sentinelRef = useRef<HTMLDivElement | null>(null)
-  useEffect(() => {
-    const el = sentinelRef.current
-    if (!el || !hasNextPage) return
-    const io = new IntersectionObserver(
-      (entries) => {
-        if (entries[0]?.isIntersecting) void fetchNextPage()
-      },
-      { rootMargin: "600px" },
-    )
-    io.observe(el)
-    return () => io.disconnect()
-  }, [hasNextPage, fetchNextPage])
-
-  const set = (key: keyof FilterState) => (value: string) =>
+  const items = q.data?.items ?? []
+  const changePage = (next: (string | undefined)[]) => {
+    setCursors(next)
+    topRef.current?.scrollIntoView({ block: "start" })
+  }
+  const set = (key: keyof FilterState) => (value: string) => {
     setFilters((f) => ({ ...f, [key]: value }))
+    setCursors([undefined])
+  }
+
+  const pagination = (location: string) => (
+    <nav aria-label={`${location} request pagination`} className="flex flex-wrap items-center justify-between gap-3">
+      <p role="status" className="text-sm text-muted-foreground tabular-nums">
+        Page {page}{q.isPending ? " · Loading…" : items.length > 0 ? ` · Requests ${((page - 1) * pageSize + 1).toLocaleString()}–${((page - 1) * pageSize + items.length).toLocaleString()}` : ""}
+      </p>
+      <div className="flex items-center gap-2">
+        <Button variant="outline" size="sm" disabled={page === 1 || q.isFetching} onClick={() => changePage([undefined])}>First</Button>
+        <Button variant="outline" size="sm" disabled={page === 1 || q.isFetching} onClick={() => changePage(cursors.slice(0, -1))}>Previous</Button>
+        <Button variant="outline" size="sm" disabled={!q.data?.next_cursor || q.isFetching || q.isError} onClick={() => { if (q.data?.next_cursor) changePage([...cursors, q.data.next_cursor]) }}>Next</Button>
+      </div>
+    </nav>
+  )
 
   const modelOptions = [
     { value: ALL, label: "all" },
@@ -151,10 +161,16 @@ export default function Requests() {
   ]
 
   return (
-    <div className="flex flex-col gap-4">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight">Requests</h1>
-        <p className="text-sm text-muted-foreground">Every proxied request, newest first.</p>
+    <div ref={topRef} className="flex scroll-mt-4 flex-col gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight">Requests</h1>
+          <p className="text-sm text-muted-foreground">Every proxied request, newest first.</p>
+        </div>
+        <Button variant="outline" size="sm" disabled={q.isFetching} onClick={() => {
+          setCursors([undefined])
+          void queryClient.invalidateQueries({ queryKey: ["requests"] })
+        }}>Refresh latest</Button>
       </div>
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -191,13 +207,28 @@ export default function Requests() {
           ]}
           onChange={set("modality")}
         />
+        <label className="flex items-center gap-2 text-xs text-muted-foreground">
+          Rows per page
+          <select
+            className="h-9 rounded-md border border-input bg-background px-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+            value={pageSize}
+            onChange={(event) => { setPageSize(Number(event.target.value)); setCursors([undefined]) }}
+          >
+            {[25, 50, 100].map((size) => <option key={size} value={size}>{size}</option>)}
+          </select>
+        </label>
       </div>
 
       {q.isError && (
-        <p className="text-sm text-destructive">Failed to load requests: {q.error.message}</p>
+        <div className="flex flex-wrap items-center gap-3" role="alert">
+          <p className="text-sm text-destructive">Failed to load requests: {q.error.message}</p>
+          <Button variant="outline" size="sm" disabled={q.isFetching} onClick={() => void q.refetch()}>Retry</Button>
+        </div>
       )}
 
-      <div className="rounded-xl border">
+      {pagination("Top")}
+
+      <div className="min-w-0 rounded-xl border" aria-busy={q.isFetching}>
         <Table>
           <TableHeader>
             <TableRow>
@@ -263,15 +294,7 @@ export default function Requests() {
         </Table>
       </div>
 
-      <div className="flex items-center gap-3 text-sm text-muted-foreground">
-        {isFetchingNextPage && <span>Loading more…</span>}
-        {hasNextPage && !isFetchingNextPage && (
-          <Button variant="outline" size="sm" onClick={() => void fetchNextPage()}>
-            Load more
-          </Button>
-        )}
-        {hasNextPage && <div ref={sentinelRef} aria-hidden className="h-px w-full" />}
-      </div>
+      {pagination("Bottom")}
 
       <Sheet open={selected !== null} onOpenChange={(open) => !open && setSelected(null)}>
         <SheetContent side="right" className="w-[440px] overflow-y-auto sm:max-w-[440px]">

@@ -1,5 +1,6 @@
 import { useMemo } from "react"
 import { useQuery } from "@tanstack/react-query"
+import { Link } from "react-router"
 import { api, REASONING_LEVELS, type AdminModelOut } from "@/lib/api"
 import { int } from "@/lib/format"
 import { Badge } from "@/components/ui/badge"
@@ -54,8 +55,8 @@ export default function Models() {
       <div>
         <h1 className="text-xl font-semibold tracking-tight">Models</h1>
         <p className="text-sm text-muted-foreground">
-          Aggregated catalog across all upstreams. Capabilities are managed per upstream on the Upstreams
-          page.
+          Aggregated catalog across all upstreams. Manage capabilities and savings comparison prices on the{" "}
+          <Link to="/upstreams" className="underline underline-offset-4">Upstreams page</Link>.
         </p>
       </div>
 

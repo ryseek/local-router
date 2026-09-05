@@ -1,4 +1,4 @@
-"""Model catalog: flat model list + manual capability edits (`/api/models`).
+"""Model catalog: flat model list + manual metadata edits (`/api/models`).
 
 Capabilities and limits are discovery metadata —
 they never gate routing (see plan: avoids misconfiguration blocking valid traffic).
@@ -36,6 +36,9 @@ async def _catalog_row(session: AsyncSession, model_id: uuid.UUID) -> ModelCatal
         context_length=model.context_length,
         max_output_tokens=model.max_output_tokens,
         supports_tools=model.supports_tools,
+        input_price_per_million=model.input_price_per_million,
+        cached_input_price_per_million=model.cached_input_price_per_million,
+        output_price_per_million=model.output_price_per_million,
         supports_vision=model.supports_vision,
         reasoning_levels=model.reasoning_levels,
         discovered_at=model.discovered_at,
@@ -62,6 +65,9 @@ async def list_models(
                 context_length=model.context_length,
                 max_output_tokens=model.max_output_tokens,
                 supports_tools=model.supports_tools,
+                input_price_per_million=model.input_price_per_million,
+                cached_input_price_per_million=model.cached_input_price_per_million,
+                output_price_per_million=model.output_price_per_million,
                 supports_vision=model.supports_vision,
                 reasoning_levels=model.reasoning_levels,
                 discovered_at=model.discovered_at,
@@ -83,7 +89,7 @@ async def patch_model(
         raise RouterError(404, "model not found")
 
     fields = body.model_fields_set
-    # context_length is nullable (null clears); the other two are NOT NULL columns.
+    # Only vision and reasoning levels are NOT NULL; null clears other settings.
     for required in ("supports_vision", "reasoning_levels"):
         if required in fields and getattr(body, required) is None:
             raise RouterError(422, f"'{required}' cannot be null")
@@ -92,7 +98,10 @@ async def patch_model(
     output = body.max_output_tokens if "max_output_tokens" in fields else model.max_output_tokens
     if context is not None and output is not None and output > context:
         raise RouterError(422, "Max output tokens cannot exceed context length")
-    for nullable in ("context_length", "max_output_tokens", "supports_tools"):
+    for nullable in (
+        "context_length", "max_output_tokens", "supports_tools",
+        "input_price_per_million", "cached_input_price_per_million", "output_price_per_million",
+    ):
         if nullable in fields:
             setattr(model, nullable, getattr(body, nullable))
     if "supports_vision" in fields:

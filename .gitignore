@@ -9,3 +9,7 @@ __pycache__/
 .pytest_cache/
 dist/
 .env
+
+# Local production deployment
+/deploy/
+/scripts/deploy.sh

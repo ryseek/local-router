@@ -27,6 +27,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
+import { ModelPrices } from "@/components/model-prices"
 import {
   Table,
   TableBody,
@@ -185,6 +186,10 @@ function ModelCapsRow({ model }: { model: ModelOut }) {
       <span className="ml-auto text-xs text-muted-foreground">
         {model.discovered_at ? `discovered ${ago(model.discovered_at)}` : "manual"}
       </span>
+      <ModelPrices
+        key={`${model.id}:${model.input_price_per_million}:${model.cached_input_price_per_million}:${model.output_price_per_million}`}
+        model={model}
+      />
     </div>
   )
 }

@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..db import get_session
 from ..errors import RouterError
 from ..models import RequestLog
-from ..schemas import RequestLogOut, RequestLogPage, SeriesPoint, StatsSummary, ServerCacheStats
+from ..schemas import RequestLogOut, RequestLogPage, SavingsStats, SeriesPoint, StatsSummary, ServerCacheStats
 from . import queries
 from .server_cache import server_cache_summary
 
@@ -25,6 +25,14 @@ async def live_stats(request: Request, response: Response) -> dict:
 
 
 Window = Literal["1h", "24h", "7d", "30d"]
+
+
+@router.get("/stats/savings", response_model=SavingsStats)
+async def stats_savings(
+    window: Annotated[Window, Query()] = "24h",
+    session: AsyncSession = Depends(get_session),
+) -> SavingsStats:
+    return SavingsStats(**await queries.savings(session, window))
 
 
 @router.get("/stats/server-cache", response_model=list[ServerCacheStats])

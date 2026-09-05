@@ -8,6 +8,7 @@ import { int, ms, tokPerSec } from "@/lib/format"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { ServerCache } from "@/components/server-cache"
+import { Savings } from "@/components/savings"
 import { LiveActivity } from "@/components/live-activity"
 import { Skeleton } from "@/components/ui/skeleton"
 
@@ -156,6 +157,8 @@ export default function Dashboard() {
         </CardContent>
       </Card>
     </section>
+
+    <Savings window={window} />
 
     <ServerCache window={window} />
 

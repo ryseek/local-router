@@ -291,3 +291,24 @@ async def test_request_detail_and_validation(client, add_request_log):
     assert (await client.get("/api/requests?cursor=garbage")).status_code == 400
     assert (await client.get("/api/requests?limit=0")).status_code == 422
     assert (await client.get("/api/requests?limit=501")).status_code == 422  # cap 500
+
+
+async def test_cursor_pages_stay_bounded_when_new_requests_arrive(client, add_request_log):
+    timestamp = datetime.now(timezone.utc) - timedelta(minutes=1)
+    logs = [await add_request_log(created_at=timestamp, requested_model="paged") for _ in range(7)]
+    await add_request_log(requested_model="other")
+    first = (await client.get("/api/requests", params={"model": "paged", "limit": 3})).json()
+    new = await add_request_log(requested_model="paged")
+    seen = [row["id"] for row in first["items"]]
+    cursor = first["next_cursor"]
+    sizes = [len(first["items"])]
+    while cursor:
+        page = (await client.get("/api/requests", params={"model": "paged", "limit": 3, "cursor": cursor})).json()
+        sizes.append(len(page["items"]))
+        seen.extend(row["id"] for row in page["items"])
+        cursor = page["next_cursor"]
+    assert sizes == [3, 3, 1]
+    assert len(set(seen)) == 7
+    assert set(seen) == {str(row.id) for row in logs}
+    latest = (await client.get("/api/requests", params={"model": "paged", "limit": 3})).json()
+    assert latest["items"][0]["id"] == str(new.id)

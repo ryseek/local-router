@@ -10,11 +10,14 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from decimal import Decimal
+from typing import Annotated
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 REASONING_LEVELS = ("minimal", "low", "medium", "high", "xhigh", "max")
+TokenPrice = Annotated[Decimal, Field(ge=0, le=9999999999, max_digits=18, decimal_places=8)]
 
 
 def _normalize_base_url(value: str) -> str:
@@ -63,6 +66,9 @@ class ModelOut(BaseModel):
     context_length: int | None
     max_output_tokens: int | None
     supports_tools: bool | None
+    input_price_per_million: float | None
+    cached_input_price_per_million: float | None
+    output_price_per_million: float | None
     supports_vision: bool
     reasoning_levels: list[str]
     discovered_at: datetime | None
@@ -74,12 +80,15 @@ class ModelCatalogOut(ModelOut):
 
 
 class ModelPatch(BaseModel):
-    """Partial capability update; null on a non-nullable column is rejected in the
+    """Partial metadata update; null on a non-nullable column is rejected in the
     endpoint, `reasoning_levels` must be a subset here (422)."""
 
     context_length: int | None = Field(default=None, gt=0, le=2147483647, strict=True)
     max_output_tokens: int | None = Field(default=None, gt=0, le=2147483647, strict=True)
     supports_tools: bool | None = None
+    input_price_per_million: TokenPrice | None = None
+    cached_input_price_per_million: TokenPrice | None = None
+    output_price_per_million: TokenPrice | None = None
     supports_vision: bool | None = None
     reasoning_levels: list[str] | None = None
 
@@ -158,6 +167,24 @@ class RequestLogPage(BaseModel):
 
 
 # ---------------------------------------------------------------- stats
+
+
+class SavingsStats(BaseModel):
+    currency: str = "USD"
+    configured_models: int
+    requests: int
+    priced_requests: int
+    unpriced_requests: int
+    unknown_cache_requests: int
+    missing_token_requests: int
+    estimated_token_requests: int
+    input_tokens: int
+    cached_input_tokens: int
+    output_tokens: int
+    input_cost: float
+    cached_input_cost: float
+    output_cost: float
+    total_cost: float
 
 
 class StatsSummary(BaseModel):

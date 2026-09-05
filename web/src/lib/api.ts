@@ -22,6 +22,9 @@ export interface ModelOut {
   context_length: number | null
   max_output_tokens: number | null
   supports_tools: boolean | null
+  input_price_per_million: number | null
+  cached_input_price_per_million: number | null
+  output_price_per_million: number | null
   supports_vision: boolean
   reasoning_levels: ReasoningLevel[]
   discovered_at: string | null
@@ -62,6 +65,9 @@ export interface ModelPatch {
   context_length?: number | null
   max_output_tokens?: number | null
   supports_tools?: boolean | null
+  input_price_per_million?: number | null
+  cached_input_price_per_million?: number | null
+  output_price_per_million?: number | null
   supports_vision?: boolean
   reasoning_levels?: ReasoningLevel[]
 }
@@ -184,6 +190,24 @@ export interface ServerCacheStats {
   window_seconds: number
 }
 
+export interface SavingsStats {
+  currency: string
+  configured_models: number
+  requests: number
+  priced_requests: number
+  unpriced_requests: number
+  unknown_cache_requests: number
+  missing_token_requests: number
+  estimated_token_requests: number
+  input_tokens: number
+  cached_input_tokens: number
+  output_tokens: number
+  input_cost: number
+  cached_input_cost: number
+  output_cost: number
+  total_cost: number
+}
+
 export interface LiveStream {
   id: string
   model: string
@@ -290,6 +314,7 @@ export const api = {
     request<ModelOut>(`/api/models/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
 
   // Stats
+  savings: (window: StatsWindow) => request<SavingsStats>(`/api/stats/savings?window=${window}`),
   serverCache: (window: StatsWindow) => request<ServerCacheStats[]>(`/api/stats/server-cache?window=${window}`),
   live: (signal?: AbortSignal) => request<LiveSnapshot>("/api/stats/live", { signal }),
   summary: (window: StatsWindow) => request<StatsSummary>(`/api/stats/summary?window=${window}`),

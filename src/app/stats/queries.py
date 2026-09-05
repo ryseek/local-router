@@ -26,6 +26,56 @@ def _cutoff(window: str) -> datetime:
     return datetime.now(timezone.utc) - lookback
 
 
+async def savings(session: AsyncSession, window: str) -> dict:
+    """Apply current comparison prices to logged usage, matched by upstream/model.
+
+    Cached input is a subset of prompt tokens; reasoning is already included in
+    completion tokens. Unknown cache usage is priced as regular input. Missing
+    token counts contribute zero; coverage counters make these limits visible.
+    """
+    result = await session.execute(text("""
+        WITH priced_models AS (
+            SELECT * FROM models
+            WHERE input_price_per_million IS NOT NULL
+              AND cached_input_price_per_million IS NOT NULL
+              AND output_price_per_million IS NOT NULL
+        ), usage AS (
+            SELECT r.*, m.id IS NOT NULL AS priced,
+                m.input_price_per_million, m.cached_input_price_per_million,
+                m.output_price_per_million,
+                GREATEST(COALESCE(r.prompt_tokens, 0), 0)
+                    - LEAST(GREATEST(COALESCE(r.cached_prompt_tokens, 0), 0),
+                            GREATEST(COALESCE(r.prompt_tokens, 0), 0)) AS read_tokens,
+                LEAST(GREATEST(COALESCE(r.cached_prompt_tokens, 0), 0),
+                      GREATEST(COALESCE(r.prompt_tokens, 0), 0)) AS cached_tokens
+            FROM request_logs r
+            LEFT JOIN priced_models m
+                ON m.upstream_id = r.upstream_id AND m.model_id = r.requested_model
+            WHERE r.created_at >= :cutoff
+        ), totals AS (
+            SELECT
+                (SELECT count(*) FROM priced_models) AS configured_models,
+                count(*) AS requests,
+                count(*) FILTER (WHERE priced) AS priced_requests,
+                count(*) FILTER (WHERE NOT priced) AS unpriced_requests,
+                count(*) FILTER (WHERE priced AND prompt_tokens > 0
+                                AND cached_prompt_tokens IS NULL) AS unknown_cache_requests,
+                count(*) FILTER (WHERE priced AND (prompt_tokens IS NULL
+                                OR completion_tokens IS NULL)) AS missing_token_requests,
+                count(*) FILTER (WHERE priced AND token_source IN ('estimated', 'mixed')) AS estimated_token_requests,
+                COALESCE(sum(read_tokens) FILTER (WHERE priced), 0) AS input_tokens,
+                COALESCE(sum(cached_tokens) FILTER (WHERE priced), 0) AS cached_input_tokens,
+                COALESCE(sum(GREATEST(completion_tokens, 0)) FILTER (WHERE priced), 0) AS output_tokens,
+                COALESCE(sum(read_tokens * input_price_per_million), 0) / 1000000 AS input_cost,
+                COALESCE(sum(cached_tokens * cached_input_price_per_million), 0) / 1000000 AS cached_input_cost,
+                COALESCE(sum(GREATEST(completion_tokens, 0) * output_price_per_million), 0) / 1000000 AS output_cost
+            FROM usage
+        )
+        SELECT *, input_cost + cached_input_cost + output_cost AS total_cost FROM totals
+    """), {"cutoff": _cutoff(window)})
+    return dict(result.mappings().one())
+
+
 async def summary(session: AsyncSession, window: str) -> dict:
     """Counts + sums + percentile_cont aggregates (NULL-aware).
 

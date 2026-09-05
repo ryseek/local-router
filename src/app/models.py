@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import (
@@ -15,6 +16,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    Numeric,
     Text,
     UniqueConstraint,
     func,
@@ -55,6 +57,12 @@ class Model(Base):
     __table_args__ = (
         UniqueConstraint("upstream_id", "model_id", name="uq_models_upstream_model"),
         Index("ix_models_model_id", "model_id"),
+        *(
+            CheckConstraint(f"{field} >= 0 AND {field} <= 9999999999", name=f"ck_models_{field}")
+            for field in (
+                "input_price_per_million", "cached_input_price_per_million", "output_price_per_million"
+            )
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -67,6 +75,9 @@ class Model(Base):
     context_length: Mapped[int | None] = mapped_column(Integer, nullable=True)
     max_output_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     supports_tools: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    input_price_per_million: Mapped[Decimal | None] = mapped_column(Numeric(18, 8), nullable=True)
+    cached_input_price_per_million: Mapped[Decimal | None] = mapped_column(Numeric(18, 8), nullable=True)
+    output_price_per_million: Mapped[Decimal | None] = mapped_column(Numeric(18, 8), nullable=True)
     supports_vision: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
     )
@@ -95,6 +106,7 @@ class RequestLog(Base):
         ),
         CheckConstraint("modality IN ('text','image')", name="ck_request_logs_modality"),
         Index("ix_request_logs_created_at", "created_at"),
+        Index("ix_request_logs_created_at_id", "created_at", "id"),
         Index("ix_request_logs_requested_model", "requested_model"),
         Index("ix_request_logs_upstream_id", "upstream_id"),
     )

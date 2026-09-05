@@ -125,6 +125,33 @@ Stats endpoints: `/api/stats/summary?window=1h|24h|7d|30d`,
 `/api/stats/series?window=&by=model|upstream`, request history at
 `/api/requests` (keyset-paginated) — power the dashboard.
 
+## Estimated local AI savings
+
+Expand an upstream under **Upstreams** to edit each model's comparison prices:
+**Read**, **Cached read**, and **Output**, in USD per million tokens. Enter all
+three prices (0 is valid for free tokens); leave all three blank to disable the
+estimate. These optional settings survive rediscovery for existing models.
+
+The dashboard's savings widget follows the selected 1h/24h/7d/30d window and
+uses `(uncached input × read price + cached input × cached-read price + output
+× output price) / 1,000,000`. Reasoning tokens are already included in output.
+This estimates cloud token cost avoided, excluding electricity and hardware.
+Current prices apply to historical logs, matched by model and upstream; editing
+a price recalculates the estimate. Removed models/upstreams or incomplete price
+settings are excluded and reported as unpriced requests.
+
+All available logged usage is included, including cancelled/error requests and
+estimated token counts. Unknown cache usage is priced at the regular read rate;
+missing token counts contribute zero. The widget reports these limitations and
+pricing coverage. Server-wide cache counters do not fill in request usage.
+The data is available at `/api/stats/savings?window=1h|24h|7d|30d`.
+
+The **Requests** tab displays one page at a time, with 25/50/100 rows and
+First/Previous/Next controls above and below the table. Filters and page-size
+changes return to page one. **Refresh latest** returns to the newest requests;
+scrolling never fetches or appends additional pages. Migration `0007` adds the
+optional prices and a `(created_at, id)` index for cursor pagination.
+
 ## Layout
 
 ```
