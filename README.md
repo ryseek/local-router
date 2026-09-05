@@ -114,3 +114,34 @@ the latest three completions. Success, upstream errors, and client disconnects
 remove requests from the active list. Restarting the router clears live activity.
 This uses the project's default **single-worker** deployment: multiple workers
 or replicas would need a shared activity store to provide a combined live view.
+
+## Server prefix cache history
+
+The router samples each enabled upstream's `/metrics` endpoint every 30 seconds,
+using its configured base URL and API key. vLLM's `prefix_cache_queries_total`
+and `prefix_cache_hits_total` counters measure server-wide token cache lookups,
+including traffic from other clients. This collection works independently of
+`--enable-prompt-tokens-details`; that flag is still needed for per-request cache
+usage and uncached prefill estimates.
+
+`/api/stats/server-cache?window=1h|24h|7d|30d` returns changes over **fully observed
+intervals inside the selected window**, with observation duration and status per
+upstream. The first sample establishes a baseline. Counter decreases, creation-
+timestamp changes, engine/model changes, source-URL changes, failed scrapes, and
+gaps longer than 90 seconds establish a new baseline instead of adding lifetime
+totals. Baseline/interrupted samples are excluded and counted in the response.
+A zero-query interval has no hit rate; it is not reported as a 0% hit rate.
+
+Migration `0004` adds `server_cache_samples`. Samples and baselines persist across
+router restarts and expire after 30 days plus a small boundary allowance. Deleted
+upstreams cascade-delete their samples; disabled upstreams are not polled. The
+sampler starts and stops with the API process, bounds response size and timeouts,
+and does not run in the inference request path. Collection begins after upgrade;
+older server history cannot be recovered from lifetime counters. Serving this
+endpoint never triggers an upstream request.
+
+The dashboard uses **median (p50)** uncached prefill estimates and total prompt
+throughput for the headline/chart, alongside **p95 TTFT**. API fields
+`uncached_prefill_tps_p50` and `prefill_tps_p50` are additive; the original `*_avg`
+fields remain available for existing consumers. Total prompt throughput includes
+cached tokens. Server cache counters never fill in unknown request cache data.

@@ -7,13 +7,14 @@ import { api, type SeriesItem, type StatsWindow } from "@/lib/api"
 import { int, ms, tokPerSec } from "@/lib/format"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
+import { ServerCache } from "@/components/server-cache"
 import { LiveActivity } from "@/components/live-activity"
 import { Skeleton } from "@/components/ui/skeleton"
 
 const WINDOWS: StatsWindow[] = ["1h", "24h", "7d", "30d"]
 const PALETTE = ["var(--chart-2)", "var(--chart-3)", "var(--chart-1)", "var(--chart-4)", "var(--chart-5)"]
 type ChartRow = Record<string, string | number | null>
-type Metric = "requests" | "prefill_tps_avg" | "uncached_prefill_tps_avg" | "decode_tps_avg" | "ttft_p95_ms"
+type Metric = "requests" | "prefill_tps_p50" | "uncached_prefill_tps_p50" | "decode_tps_avg" | "ttft_p95_ms"
 
 function pivotSeries(items: SeriesItem[], metric: Metric) {
   const buckets = new Map<string, ChartRow>()
@@ -60,7 +61,7 @@ function Stat({ label, value, detail }: { label: string; value: ReactNode; detai
 export default function Dashboard() {
   const [window, setWindow] = useState<StatsWindow>("24h")
   const [by, setBy] = useState<"model" | "upstream">("model")
-  const [prefill, setPrefill] = useState<"uncached_prefill_tps_avg" | "prefill_tps_avg">("uncached_prefill_tps_avg")
+  const [prefill, setPrefill] = useState<"uncached_prefill_tps_p50" | "prefill_tps_p50">("uncached_prefill_tps_p50")
   const summaryQ = useQuery({ queryKey: ["stats", "summary", window], queryFn: () => api.summary(window), refetchInterval: 10_000 })
   const seriesQ = useQuery({ queryKey: ["stats", "series", window, by], queryFn: () => api.series(window, by), refetchInterval: 10_000 })
   const s = summaryQ.data
@@ -97,7 +98,7 @@ export default function Dashboard() {
       <Stat label="Requests" value={s ? int(s.requests) : summaryQ.isPending ? loading : "—"} detail={s ? `${int(s.ok)} completed · ${int(s.cancelled)} cancelled` : "Across all upstreams"} />
       <Stat label="Error rate" value={s ? s.requests ? `${(s.errors / s.requests * 100).toFixed(1)}%` : "—" : summaryQ.isPending ? loading : "—"} detail={s ? `${int(s.errors)} errors` : "Request outcomes"} />
       <Stat label="Tokens in / out" value={s ? `${int(s.prompt_tokens)} / ${int(s.completion_tokens)}` : summaryQ.isPending ? loading : "—"} detail={s ? `${int(s.reasoning_tokens)} reasoning tokens` : "Prompt / completion"} />
-      <Stat label="Prefill speed" value={s ? tokPerSec(s.uncached_prefill_tps_avg) : summaryQ.isPending ? loading : "—"} detail="Uncached tokens/s · estimate" />
+      <Stat label="Uncached prefill estimate" value={s ? tokPerSec(s.uncached_prefill_tps_p50) : summaryQ.isPending ? loading : "—"} detail="Median · uncached tokens/s" />
       <Stat label="Decode speed" value={s ? tokPerSec(s.decode_tps_avg) : summaryQ.isPending ? loading : "—"} detail="Average output tokens/s" />
       <Stat label="Time to first token" value={s ? ms(s.ttft_p95_ms) : summaryQ.isPending ? loading : "—"} detail="p95 · streaming requests" />
     </dl>
@@ -111,20 +112,33 @@ export default function Dashboard() {
     <section className="grid gap-5 xl:grid-cols-2" aria-label="Prefill and cache efficiency">
       <Card className="gap-4 shadow-none">
         <CardHeader className="flex flex-wrap items-start justify-between gap-3">
-          <div><CardTitle>Prefill speed</CardTitle><CardDescription className="mt-1">{prefill === "uncached_prefill_tps_avg" ? "Fresh prompt work, excluding cached tokens" : "Total prompt tokens, including cache reuse"}</CardDescription></div>
+          <div><CardTitle>{prefill === "uncached_prefill_tps_p50" ? "Uncached prefill estimate" : "Prompt throughput · includes cache"}</CardTitle><CardDescription className="mt-1">{prefill === "uncached_prefill_tps_p50" ? "Median per interval · fresh prompt work" : "Median per interval · total prompt tokens including reuse"}</CardDescription></div>
           <div className="flex rounded-md bg-muted p-1" aria-label="Prefill measurement">
-            <Button size="sm" variant="ghost" aria-pressed={prefill === "uncached_prefill_tps_avg"} className={prefill === "uncached_prefill_tps_avg" ? "bg-background" : "text-muted-foreground"} onClick={() => setPrefill("uncached_prefill_tps_avg")}>Uncached</Button>
-            <Button size="sm" variant="ghost" aria-pressed={prefill === "prefill_tps_avg"} className={prefill === "prefill_tps_avg" ? "bg-background" : "text-muted-foreground"} onClick={() => setPrefill("prefill_tps_avg")}>Effective</Button>
+            <Button size="sm" variant="ghost" aria-pressed={prefill === "uncached_prefill_tps_p50"} className={prefill === "uncached_prefill_tps_p50" ? "bg-background" : "text-muted-foreground"} onClick={() => setPrefill("uncached_prefill_tps_p50")}>Uncached</Button>
+            <Button size="sm" variant="ghost" aria-pressed={prefill === "prefill_tps_p50"} className={prefill === "prefill_tps_p50" ? "bg-background" : "text-muted-foreground"} onClick={() => setPrefill("prefill_tps_p50")}>Includes cache</Button>
           </div>
         </CardHeader>
         <CardContent>
-          {seriesQ.isPending ? <Skeleton className="h-60 w-full" /> : <Trend items={items} metric={prefill} window={window} empty={prefill === "uncached_prefill_tps_avg" ? "No cache-aware samples yet. Try Effective to see total prompt throughput." : "Prefill appears after a streaming request produces output."} />}
-          <p className="mt-4 border-t pt-3 text-xs leading-relaxed text-muted-foreground">{prefill === "uncached_prefill_tps_avg" ? "Uncached tokens ÷ time to first token. An end-to-end estimate that includes queueing and network time." : "Prompt tokens ÷ time to first token. Cache reuse can make this much higher than fresh prefill speed."}</p>
+          {seriesQ.isPending ? <Skeleton className="h-60 w-full" /> : <Trend items={items} metric={prefill} window={window} empty={prefill === "uncached_prefill_tps_p50" ? "No uncached prefill samples. Use Includes cache for total prompt throughput." : "Prompt throughput appears after a streaming request produces output."} />}
+          <p className="mt-4 border-t pt-3 text-xs leading-relaxed text-muted-foreground">{prefill === "uncached_prefill_tps_p50" ? "Median of uncached tokens ÷ time to first token. Includes queueing and network time." : "Median of total prompt tokens ÷ time to first token, including cached tokens. This measures prompt throughput; cache reuse can increase it substantially."}</p>
         </CardContent>
       </Card>
       <Card className="gap-4 shadow-none">
-        <CardHeader><CardTitle>Prompt cache</CardTitle><CardDescription>See how much input your upstreams reuse.</CardDescription></CardHeader>
+        <CardHeader><CardTitle>Per-request prompt cache</CardTitle><CardDescription>Cache usage reported with requests through this router.</CardDescription></CardHeader>
         <CardContent className="flex flex-1 flex-col gap-5">
+          {s && s.requests > 0 && known === 0 && (
+            <div className="border-b pb-4">
+              <p className="text-sm font-medium">Cache reporting unavailable</p>
+              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                No requests in this window report cached token counts. For vLLM, add
+                <code className="my-2 block break-all">--enable-prompt-tokens-details</code>
+                to the existing server launch settings, then restart it. New requests can report cache usage; older records stay unknown.
+              </p>
+            </div>
+          )}
+          {s && known > 0 && s.cache_unknown > 0 && (
+            <p className="text-xs text-muted-foreground">Partial reporting: {int(s.cache_unknown)} requests have unknown cache usage and are excluded from token reuse.</p>
+          )}
           <div className="flex items-baseline justify-between gap-2"><span className="text-sm text-muted-foreground">Token reuse</span><strong className="text-3xl font-semibold tracking-tight tabular-nums">{reuse == null ? "—" : `${reuse.toFixed(1)}%`}</strong></div>
           <div className="flex h-3 overflow-hidden rounded-sm bg-muted" role="img" aria-label={reuse == null ? "Cache token reuse unknown" : `${reuse.toFixed(1)} percent of reported prompt tokens reused`}>
             {reuse != null && <><div style={{ width: `${reuse}%`, background: "var(--chart-2)" }} /><div className="flex-1" style={{ background: "var(--chart-3)" }} /></>}
@@ -138,10 +152,12 @@ export default function Dashboard() {
             <div><dt className="text-muted-foreground">Miss requests</dt><dd className="mt-1 font-semibold tabular-nums">{s ? int(s.cache_misses) : "—"}</dd></div>
             <div><dt className="text-muted-foreground">Unknown</dt><dd className="mt-1 font-semibold tabular-nums">{s ? int(s.cache_unknown) : "—"}</dd></div>
           </dl>
-          <p className="mt-auto text-xs leading-relaxed text-muted-foreground">{known ? `${int(known)} of ${int(s?.requests)} requests report cache usage. A hit means at least one prompt token was reused; misses report zero.` : "Cache usage hasn’t been reported in this window. Your upstream must include cached token counts in its usage response. Missing data and older requests stay unknown."}</p>
+          <p className="mt-auto text-xs leading-relaxed text-muted-foreground">{known ? `${int(known)} of ${int(s?.requests)} requests report cache usage. A hit means at least one prompt token was reused; misses report zero.` : "Server cache activity is shown separately below. It cannot reconstruct per-request cache usage."}</p>
         </CardContent>
       </Card>
     </section>
+
+    <ServerCache window={window} />
 
     <section aria-labelledby="traffic-heading" className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">

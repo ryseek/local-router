@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -128,3 +129,20 @@ class RequestLog(Base):
     modality: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'text'"))
     reasoning_effort: Mapped[str | None] = mapped_column(Text, nullable=True)
     client: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class ServerCacheSample(Base):
+    __tablename__ = "server_cache_samples"
+    __table_args__ = (Index("ix_server_cache_samples_upstream_time", "upstream_id", "created_at"),
+                      Index("ix_server_cache_samples_created_at", "created_at"))
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    upstream_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("upstreams.id", ondelete="CASCADE"))
+    source_key: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(Text)
+    counters: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    interval_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    observed_seconds: Mapped[float] = mapped_column(Float, default=0)
+    query_tokens: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    hit_tokens: Mapped[int | None] = mapped_column(BigInteger, nullable=True)

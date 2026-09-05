@@ -12,8 +12,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..db import get_session
 from ..errors import RouterError
 from ..models import RequestLog
-from ..schemas import RequestLogOut, RequestLogPage, SeriesPoint, StatsSummary
+from ..schemas import RequestLogOut, RequestLogPage, SeriesPoint, StatsSummary, ServerCacheStats
 from . import queries
+from .server_cache import server_cache_summary
 
 router = APIRouter(tags=["stats"])
 
@@ -24,6 +25,16 @@ async def live_stats(request: Request, response: Response) -> dict:
 
 
 Window = Literal["1h", "24h", "7d", "30d"]
+
+
+@router.get("/stats/server-cache", response_model=list[ServerCacheStats])
+async def server_cache(
+    response: Response,
+    window: Annotated[Window, Query()] = "24h",
+    session: AsyncSession = Depends(get_session),
+) -> list[dict]:
+    response.headers["Cache-Control"] = "no-store"
+    return await server_cache_summary(session, window)
 
 
 @router.get("/stats/summary", response_model=StatsSummary)

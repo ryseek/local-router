@@ -299,7 +299,7 @@ export default function Requests() {
               <Detail label="TTFT" value={ms(selected.ttft_ms)} />
               <Detail label="Duration" value={ms(selected.duration_ms)} />
               <Detail label="Uncached prefill (estimate)" value={tokPerSec(selected.uncached_prefill_tps)} />
-              <Detail label="Effective prefill (includes cache)" value={tokPerSec(selected.prefill_tps)} />
+              <Detail label="Prompt throughput (includes cache)" value={tokPerSec(selected.prefill_tps)} />
               <Detail label="Decode speed" value={tokPerSec(selected.decode_tps)} />
               <Detail label="Client" value={selected.client ?? "—"} />
               {selected.error && (

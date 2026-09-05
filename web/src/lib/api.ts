@@ -129,6 +129,8 @@ export interface StatsSummary {
   prompt_tokens: number
   completion_tokens: number
   reasoning_tokens: number
+  prefill_tps_p50: number | null
+  uncached_prefill_tps_p50: number | null
   prefill_tps_avg: number | null
   uncached_prefill_tps_avg: number | null
   cached_prompt_tokens: number
@@ -149,6 +151,8 @@ export interface SeriesItem {
   requests: number
   prompt_tokens: number
   completion_tokens: number
+  prefill_tps_p50: number | null
+  uncached_prefill_tps_p50: number | null
   prefill_tps_avg: number | null
   uncached_prefill_tps_avg: number | null
   cached_prompt_tokens: number
@@ -158,6 +162,22 @@ export interface SeriesItem {
   cache_unknown: number
   decode_tps_avg: number | null
   ttft_p95_ms: number | null
+}
+
+export interface ServerCacheStats {
+  upstream_id: string
+  upstream_name: string
+  status: string
+  last_sample_at: string | null
+  queried_tokens: number | null
+  hit_tokens: number | null
+  miss_tokens: number | null
+  hit_rate: number | null
+  observed_seconds: number
+  observed_from: string | null
+  observed_to: string | null
+  unmeasured_samples: number
+  window_seconds: number
 }
 
 export interface LiveStream {
@@ -266,6 +286,7 @@ export const api = {
     request<ModelOut>(`/api/models/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
 
   // Stats
+  serverCache: (window: StatsWindow) => request<ServerCacheStats[]>(`/api/stats/server-cache?window=${window}`),
   live: (signal?: AbortSignal) => request<LiveSnapshot>("/api/stats/live", { signal }),
   summary: (window: StatsWindow) => request<StatsSummary>(`/api/stats/summary?window=${window}`),
   series: (window: StatsWindow, by: "model" | "upstream") =>

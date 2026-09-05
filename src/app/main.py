@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
@@ -8,6 +9,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from .stats.server_cache import run_sampler
 from .proxy.live import LiveStreams
 from .config import Settings, get_settings
 from .errors import install_handlers
@@ -27,8 +29,14 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        yield
-        await close_all(app)
+        sampler = asyncio.create_task(run_sampler(app))
+        try:
+            yield
+        finally:
+            sampler.cancel()
+            with suppress(asyncio.CancelledError):
+                await sampler
+            await close_all(app)
 
     app = FastAPI(title="local-router", lifespan=lifespan)
     app.state.settings = settings

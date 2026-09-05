@@ -164,6 +164,8 @@ class StatsSummary(BaseModel):
     prompt_tokens: int
     completion_tokens: int
     reasoning_tokens: int
+    prefill_tps_p50: float | None
+    uncached_prefill_tps_p50: float | None
     prefill_tps_avg: float | None
     uncached_prefill_tps_avg: float | None
     cached_prompt_tokens: int
@@ -183,6 +185,8 @@ class SeriesPoint(BaseModel):
     requests: int
     prompt_tokens: int
     completion_tokens: int
+    prefill_tps_p50: float | None
+    uncached_prefill_tps_p50: float | None
     prefill_tps_avg: float | None
     uncached_prefill_tps_avg: float | None
     cached_prompt_tokens: int
@@ -192,3 +196,19 @@ class SeriesPoint(BaseModel):
     cache_unknown: int
     decode_tps_avg: float | None
     ttft_p95_ms: float | None
+
+
+class ServerCacheStats(BaseModel):
+    upstream_id: uuid.UUID
+    upstream_name: str
+    status: str
+    last_sample_at: datetime | None
+    queried_tokens: int | None
+    hit_tokens: int | None
+    miss_tokens: int | None
+    hit_rate: float | None
+    observed_seconds: float
+    observed_from: datetime | None
+    observed_to: datetime | None
+    unmeasured_samples: int
+    window_seconds: float
