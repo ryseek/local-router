@@ -30,6 +30,14 @@ Thinking depth (`reasoning_effort`, `chat_template_kwargs`, …) is pure
 pass-through. Model limits and capabilities are advertised to connected agents;
 they do not reconfigure the inference server or gate requests in the router.
 
+Streaming replies on both API endpoints send `X-Accel-Buffering: no` and
+`Cache-Control: no-cache, no-transform`, so nginx/OpenResty forwards output as it
+arrives instead of collecting it into bursts. Keep `X-Accel-Buffering` enabled
+in your reverse proxy (do not ignore it with `proxy_ignore_headers`). If your
+proxy does not honor the header, disable response buffering for `/v1/` in its
+configuration. The router requests uncompressed upstream streams and decodes
+any upstream compression incrementally, without a fixed-size output buffer.
+
 `/v1/models` keeps OpenAI's `id`, `object`, `created`, and `owned_by` fields and
 adds optional discovery extensions (OpenAI does not standardize capability
 fields on its model object):

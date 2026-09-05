@@ -395,7 +395,12 @@ async def _open_stream(
     payload: bytes,
 ) -> Response:
     try:
-        upstream_req = client.build_request("POST", spec.path, content=payload, headers=headers)
+        # Compression can collect small SSE writes before releasing them. Ask
+        # for identity, but still decode incrementally if an upstream ignores it.
+        upstream_req = client.build_request(
+            "POST", spec.path, content=payload,
+            headers={**headers, "accept-encoding": "identity"},
+        )
         upstream_resp = await client.send(upstream_req, stream=True)
     except httpx.HTTPError as exc:
         return await _upstream_connect_error(t0, base, upstream_id, upstream_name, exc)
@@ -426,7 +431,10 @@ async def _open_stream(
         outcome: str = "ok"
         error: str | None = None
         try:
-            async for chunk in upstream_resp.aiter_raw():
+            # No chunk_size: forward each available decoded chunk immediately.
+            # Raw compressed bytes would corrupt SSE because we don't forward
+            # the upstream Content-Encoding header.
+            async for chunk in upstream_resp.aiter_bytes():
                 scanner.feed(chunk)
                 live.update(live_id, size=len(chunk), first_token_at=scanner.first_token_at, output_events=scanner.output_events)
                 yield chunk
@@ -472,4 +480,9 @@ async def _open_stream(
         pump(),
         live=live, live_id=live_id, upstream_resp=upstream_resp,
         media_type=upstream_resp.headers.get("content-type") or "text/event-stream",
+        headers={
+            # nginx/OpenResty otherwise buffers SSE into multi-second bursts.
+            "X-Accel-Buffering": "no",
+            "Cache-Control": "no-cache, no-transform",
+        },
     )
