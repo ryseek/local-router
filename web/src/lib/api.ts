@@ -234,6 +234,67 @@ export interface LiveSnapshot {
   recent: LiveStream[]
 }
 
+/** GET /api/stats/usage/overview — lifetime totals for the usage header. */
+export interface UsageOverview {
+  requests: number
+  ok: number
+  errors: number
+  cancelled: number
+  sessions: number
+  prompt_tokens: number
+  completion_tokens: number
+  cached_prompt_tokens: number
+  cache_hits: number
+  cache_misses: number
+  cache_unknown: number
+  decode_tps_weighted: number | null
+  ttft_p95_ms: number | null
+  duration_p95_ms: number | null
+}
+
+/** One GET /api/stats/usage/daily cell: a UTC calendar day within the past year. */
+export interface UsageDay {
+  day: string
+  requests: number
+  prompt_tokens: number
+  completion_tokens: number
+  tokens: number
+  errors: number
+}
+
+/** GET /api/stats/usage/models — one 'By model' row. */
+export interface UsageModelStat {
+  model: string
+  requests: number
+  prompt_tokens: number
+  completion_tokens: number
+  cached_prompt_tokens: number
+  cache_hits: number
+  cache_misses: number
+  prefill_tps_p50: number | null
+  decode_tps_weighted: number | null
+  errors: number
+}
+
+/** GET /api/stats/usage/upstreams — one 'Controller' row. */
+export interface UsageUpstreamStat {
+  upstream: string
+  requests: number
+  prompt_tokens: number
+  completion_tokens: number
+  decode_tps_weighted: number | null
+  duration_p95_ms: number | null
+  errors: number
+}
+
+/** GET /api/stats/usage/errors — failed outcomes grouped by (outcome, model). */
+export interface UsageErrorRow {
+  outcome: string
+  model: string
+  requests: number
+  last_at: string
+}
+
 export class ApiError extends Error {
   status: number
   constructor(status: number, message: string) {
@@ -327,4 +388,11 @@ export const api = {
   listRequests: (filters: RequestFilters) =>
     request<RequestsPage>(`/api/requests${requestsQuery(filters)}`),
   getRequest: (id: string) => request<RequestLog>(`/api/requests/${id}`),
+
+  // Usage dashboard (requests section) — lifetime aggregates
+  usageOverview: () => request<UsageOverview>("/api/stats/usage/overview"),
+  usageDaily: (days = 365) => request<UsageDay[]>(`/api/stats/usage/daily?days=${days}`),
+  usageModels: () => request<UsageModelStat[]>("/api/stats/usage/models"),
+  usageUpstreams: () => request<UsageUpstreamStat[]>("/api/stats/usage/upstreams"),
+  usageErrors: () => request<UsageErrorRow[]>("/api/stats/usage/errors"),
 }

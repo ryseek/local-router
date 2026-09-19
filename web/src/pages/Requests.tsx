@@ -2,8 +2,8 @@ import { useRef, useState, type ReactNode } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { api, type Modality, type Outcome, type RequestFilters, type RequestLog } from "@/lib/api"
 import { ago, int, ms, tokPerSec } from "@/lib/format"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { OutcomeBadge } from "@/components/outcome-badge"
 import {
   Select,
   SelectContent,
@@ -19,6 +19,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Usage } from "@/components/usage"
 import {
   Table,
   TableBody,
@@ -71,20 +72,6 @@ function FilterSelect({
   )
 }
 
-export function OutcomeBadge({ outcome }: { outcome: Outcome }) {
-  const cls =
-    outcome === "ok"
-      ? "border-transparent bg-emerald-500/15 text-emerald-500"
-      : outcome === "cancelled"
-        ? "border-transparent bg-amber-500/15 text-amber-500"
-        : "border-transparent bg-destructive/15 text-destructive"
-  return (
-    <Badge variant="outline" className={cls}>
-      {outcome}
-    </Badge>
-  )
-}
-
 function Detail({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="flex items-start justify-between gap-4 border-b border-border/60 py-1.5">
@@ -99,12 +86,13 @@ export default function Requests() {
   const [filters, setFilters] = useState<FilterState>(defaultFilters)
   const [selected, setSelected] = useState<RequestLog | null>(null)
   const [pageSize, setPageSize] = useState(50)
+  const [view, setView] = useState<"log" | "usage">("log")
   const [cursors, setCursors] = useState<(string | undefined)[]>([undefined])
   const topRef = useRef<HTMLDivElement>(null)
   const page = cursors.length
 
-  const modelsQ = useQuery({ queryKey: ["models"], queryFn: () => api.listModels() })
-  const upstreamsQ = useQuery({ queryKey: ["upstreams"], queryFn: () => api.listUpstreams() })
+  const modelsQ = useQuery({ queryKey: ["models"], queryFn: () => api.listModels(), enabled: view === "log" })
+  const upstreamsQ = useQuery({ queryKey: ["upstreams"], queryFn: () => api.listUpstreams(), enabled: view === "log" })
 
   const apiFilters: RequestFilters = {
     limit: pageSize,
@@ -123,6 +111,7 @@ export default function Requests() {
     // the latest requests explicitly, without shifting a page in the background.
     staleTime: Infinity,
     refetchOnWindowFocus: false,
+    enabled: view === "log",
   })
 
   const items = q.data?.items ?? []
@@ -164,15 +153,28 @@ export default function Requests() {
     <div ref={topRef} className="flex scroll-mt-4 flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight">Requests</h1>
-          <p className="text-sm text-muted-foreground">Every proxied request, newest first.</p>
+          <h1 className="text-xl font-semibold tracking-tight">{view === "log" ? "Requests" : "Usage"}</h1>
+          <p className="text-sm text-muted-foreground">
+            {view === "log" ? "Every proxied request, newest first." : "Tokens, requests, latency, and errors."}
+          </p>
         </div>
-        <Button variant="outline" size="sm" disabled={q.isFetching} onClick={() => {
-          setCursors([undefined])
-          void queryClient.invalidateQueries({ queryKey: ["requests"] })
-        }}>Refresh latest</Button>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex rounded-lg bg-muted p-1" aria-label="Requests view">
+            <Button size="sm" variant={view === "log" ? "secondary" : "ghost"} aria-pressed={view === "log"} className={view === "log" ? "bg-background shadow-none" : "text-muted-foreground"} onClick={() => setView("log")}>Log</Button>
+            <Button size="sm" variant={view === "usage" ? "secondary" : "ghost"} aria-pressed={view === "usage"} className={view === "usage" ? "bg-background shadow-none" : "text-muted-foreground"} onClick={() => setView("usage")}>Usage</Button>
+          </div>
+          {view === "log" && (
+            <Button variant="outline" size="sm" disabled={q.isFetching} onClick={() => {
+              setCursors([undefined])
+              void queryClient.invalidateQueries({ queryKey: ["requests"] })
+            }}>Refresh latest</Button>
+          )}
+        </div>
       </div>
 
+      {view === "usage" && <Usage />}
+      {view === "log" && (
+        <>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <FilterSelect label="model" value={filters.model} options={modelOptions} onChange={set("model")} />
         <FilterSelect
@@ -295,6 +297,8 @@ export default function Requests() {
       </div>
 
       {pagination("Bottom")}
+        </>
+      )}
 
       <Sheet open={selected !== null} onOpenChange={(open) => !open && setSelected(null)}>
         <SheetContent side="right" className="w-[440px] overflow-y-auto sm:max-w-[440px]">

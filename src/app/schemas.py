@@ -9,7 +9,7 @@ Shapes mirror the plan contract exactly:
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated
 from urllib.parse import urlsplit
@@ -243,3 +243,72 @@ class ServerCacheStats(BaseModel):
     observed_to: datetime | None
     unmeasured_samples: int
     window_seconds: float
+
+
+# ---------------------------------------------------------------- usage dashboard
+
+
+class UsageOverview(BaseModel):
+    """Lifetime totals for the requests-section usage header and stat strip."""
+
+    requests: int
+    ok: int
+    errors: int
+    cancelled: int
+    sessions: int
+    prompt_tokens: int
+    completion_tokens: int
+    cached_prompt_tokens: int
+    cache_hits: int
+    cache_misses: int
+    cache_unknown: int
+    decode_tps_weighted: float | None
+    ttft_p95_ms: float | None
+    duration_p95_ms: float | None
+
+
+class UsageDay(BaseModel):
+    """One heatmap cell: a UTC calendar day with traffic inside the past year."""
+
+    day: date
+    requests: int
+    prompt_tokens: int
+    completion_tokens: int
+    tokens: int
+    errors: int
+
+
+class UsageModelStat(BaseModel):
+    """Per-model lifetime row of the 'By model' table."""
+
+    model: str
+    requests: int
+    prompt_tokens: int
+    completion_tokens: int
+    cached_prompt_tokens: int
+    cache_hits: int
+    cache_misses: int
+    prefill_tps_p50: float | None
+    decode_tps_weighted: float | None
+    errors: int
+
+
+class UsageUpstreamStat(BaseModel):
+    """Per-upstream lifetime row of the 'By controller' table."""
+
+    upstream: str
+    requests: int
+    prompt_tokens: int
+    completion_tokens: int
+    decode_tps_weighted: float | None
+    duration_p95_ms: float | None
+    errors: int
+
+
+class UsageErrorRow(BaseModel):
+    """Failed-outcome counts grouped by outcome and model."""
+
+    outcome: str
+    model: str
+    requests: int
+    last_at: datetime

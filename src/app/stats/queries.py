@@ -153,6 +153,129 @@ async def series(session: AsyncSession, window: str, by: str) -> list[dict]:
     return [dict(r) for r in result.mappings()]
 
 
+# Average decode speed weighted by the output tokens it produced.
+_DECODE_WEIGHTED = """
+    sum(decode_tps * GREATEST(COALESCE(completion_tokens, 0), 0))
+        FILTER (WHERE decode_tps IS NOT NULL AND completion_tokens IS NOT NULL)
+    / NULLIF(sum(GREATEST(COALESCE(completion_tokens, 0), 0))
+        FILTER (WHERE decode_tps IS NOT NULL AND completion_tokens IS NOT NULL), 0)
+"""
+
+
+async def usage_overview(session: AsyncSession) -> dict:
+    """Lifetime totals for the usage header: tokens, sessions, cache, latency tail.
+
+    A session is a (client, UTC calendar day) pair — the closest observable
+    proxy for a user session in a stateless router. decode_tps_weighted weights
+    each request's decode speed by its output tokens, so short generations on
+    fast models do not skew the average.
+    """
+    sql = f"""
+        SELECT
+            count(*)                                                        AS requests,
+            count(*) FILTER (WHERE outcome = 'ok')                          AS ok,
+            count(*) FILTER (WHERE outcome = ANY(:errors))                  AS errors,
+            count(*) FILTER (WHERE outcome = 'cancelled')                   AS cancelled,
+            count(DISTINCT (COALESCE(client, 'unknown'), created_at::date)) AS sessions,
+            COALESCE(sum(prompt_tokens), 0)                                 AS prompt_tokens,
+            COALESCE(sum(completion_tokens), 0)                             AS completion_tokens,
+            COALESCE(sum(cached_prompt_tokens), 0)                          AS cached_prompt_tokens,
+            count(*) FILTER (WHERE cached_prompt_tokens > 0)                AS cache_hits,
+            count(*) FILTER (WHERE cached_prompt_tokens = 0)                AS cache_misses,
+            count(*) FILTER (WHERE cached_prompt_tokens IS NULL)            AS cache_unknown,
+            {_DECODE_WEIGHTED}                                              AS decode_tps_weighted,
+            percentile_cont(0.95) WITHIN GROUP (ORDER BY ttft_ms)           AS ttft_p95_ms,
+            percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms)      AS duration_p95_ms
+        FROM request_logs
+    """
+    result = await session.execute(text(sql), {"errors": list(_ERROR_OUTCOMES)})
+    return dict(result.mappings().one())
+
+
+async def usage_daily(session: AsyncSession, days: int) -> list[dict]:
+    """Per-UTC-day request/token totals for the past-year contribution heatmap.
+
+    Days with no traffic are absent; the frontend renders the gaps as empty cells.
+    """
+    sql = """
+        SELECT
+            created_at::date                       AS day,
+            count(*)                               AS requests,
+            COALESCE(sum(prompt_tokens), 0)        AS prompt_tokens,
+            COALESCE(sum(completion_tokens), 0)    AS completion_tokens,
+            COALESCE(sum(prompt_tokens), 0) + COALESCE(sum(completion_tokens), 0) AS tokens,
+            count(*) FILTER (WHERE outcome = ANY(:errors)) AS errors
+        FROM request_logs
+        WHERE created_at >= now() - (:days * interval '1 day')
+        GROUP BY day
+        ORDER BY day
+    """
+    result = await session.execute(
+        text(sql), {"errors": list(_ERROR_OUTCOMES), "days": days}
+    )
+    return [dict(r) for r in result.mappings()]
+
+
+async def usage_by_model(session: AsyncSession) -> list[dict]:
+    """Lifetime per-model breakdown powering the 'By model' table."""
+    sql = f"""
+        SELECT
+            requested_model AS model,
+            count(*)                               AS requests,
+            COALESCE(sum(prompt_tokens), 0)        AS prompt_tokens,
+            COALESCE(sum(completion_tokens), 0)    AS completion_tokens,
+            COALESCE(sum(cached_prompt_tokens), 0) AS cached_prompt_tokens,
+            count(*) FILTER (WHERE cached_prompt_tokens > 0) AS cache_hits,
+            count(*) FILTER (WHERE cached_prompt_tokens = 0) AS cache_misses,
+            percentile_cont(0.5) WITHIN GROUP (ORDER BY uncached_prefill_tps) AS prefill_tps_p50,
+            {_DECODE_WEIGHTED} AS decode_tps_weighted,
+            count(*) FILTER (WHERE outcome = ANY(:errors)) AS errors
+        FROM request_logs
+        GROUP BY requested_model
+        ORDER BY COALESCE(sum(prompt_tokens), 0) + COALESCE(sum(completion_tokens), 0) DESC,
+            requested_model
+    """
+    result = await session.execute(text(sql), {"errors": list(_ERROR_OUTCOMES)})
+    return [dict(r) for r in result.mappings()]
+
+
+async def usage_by_upstream(session: AsyncSession) -> list[dict]:
+    """Lifetime per-upstream breakdown powering the 'Controller' table."""
+    sql = f"""
+        SELECT
+            COALESCE(upstream_name, '(deleted)')   AS upstream,
+            count(*)                               AS requests,
+            COALESCE(sum(prompt_tokens), 0)        AS prompt_tokens,
+            COALESCE(sum(completion_tokens), 0)    AS completion_tokens,
+            {_DECODE_WEIGHTED} AS decode_tps_weighted,
+            percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms) AS duration_p95_ms,
+            count(*) FILTER (WHERE outcome = ANY(:errors)) AS errors
+        FROM request_logs
+        GROUP BY upstream
+        ORDER BY COALESCE(sum(prompt_tokens), 0) + COALESCE(sum(completion_tokens), 0) DESC,
+            upstream
+    """
+    result = await session.execute(text(sql), {"errors": list(_ERROR_OUTCOMES)})
+    return [dict(r) for r in result.mappings()]
+
+
+async def usage_errors(session: AsyncSession) -> list[dict]:
+    """Non-ok outcomes grouped by (outcome, model), most frequent first."""
+    sql = """
+        SELECT
+            outcome,
+            requested_model AS model,
+            count(*)        AS requests,
+            max(created_at) AS last_at
+        FROM request_logs
+        WHERE outcome <> 'ok'
+        GROUP BY outcome, requested_model
+        ORDER BY count(*) DESC, outcome, requested_model
+    """
+    result = await session.execute(text(sql))
+    return [dict(r) for r in result.mappings()]
+
+
 def requests_query(
     *,
     model: str | None,

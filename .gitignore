@@ -13,3 +13,4 @@ dist/
 # Local production deployment
 /deploy/
 /scripts/deploy.sh
+.DS_Store

@@ -28,8 +28,21 @@ export function int(value: number | null | undefined): string {
   return String(v)
 }
 
-/** Relative age of an ISO timestamp: "just now", "5m ago", "3h ago", "12d ago", else "2026-08-12". */
-export function ago(iso: string | null | undefined, now: Date = new Date()): string {
+/**
+ * Compact token magnitude for the usage dashboard: 15.59B, 81.9m, 161.4K;
+ * null → "—". Uses B/m/K casing to mirror the design's in/out deltas.
+ */
+export function compact(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return EMPTY
+  const a = Math.abs(value)
+  if (a >= 1e12) return `${(value / 1e12).toFixed(2)}T`
+  if (a >= 1e9) return `${(value / 1e9).toFixed(2)}B`
+  if (a >= 1e6) return `${(value / 1e6).toFixed(1)}m`
+  if (a >= 1e3) return `${(value / 1e3).toFixed(1)}K`
+  return String(Math.round(value))
+}
+
+/** Relative age of an ISO timestamp: "just now", "5m ago", "3h ago", "12d ago", else "2026-08-12". */export function ago(iso: string | null | undefined, now: Date = new Date()): string {
   if (!iso) return EMPTY
   const t = new Date(iso)
   if (Number.isNaN(t.getTime())) return EMPTY

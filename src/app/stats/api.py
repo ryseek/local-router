@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..db import get_session
 from ..errors import RouterError
 from ..models import RequestLog
-from ..schemas import RequestLogOut, RequestLogPage, SavingsStats, SeriesPoint, StatsSummary, ServerCacheStats
+from ..schemas import RequestLogOut, RequestLogPage, SavingsStats, SeriesPoint, StatsSummary, ServerCacheStats, UsageDay, UsageErrorRow, UsageModelStat, UsageOverview, UsageUpstreamStat
 from . import queries
 from .server_cache import server_cache_summary
 
@@ -60,6 +60,57 @@ async def stats_series(
     session: AsyncSession = Depends(get_session),
 ) -> list[SeriesPoint]:
     return [SeriesPoint(**row) for row in await queries.series(session, window, by)]
+
+
+# ------------------------------------------------------------- usage dashboard
+# Lifetime aggregates for the requests-section usage view; the daily series is
+# capped at a year so the heatmap grid stays bounded.
+
+
+@router.get("/stats/usage/overview", response_model=UsageOverview)
+async def stats_usage_overview(
+    response: Response,
+    session: AsyncSession = Depends(get_session),
+) -> UsageOverview:
+    response.headers["Cache-Control"] = "no-store"
+    return UsageOverview(**await queries.usage_overview(session))
+
+
+@router.get("/stats/usage/daily", response_model=list[UsageDay])
+async def stats_usage_daily(
+    response: Response,
+    days: Annotated[int, Query(ge=1, le=366)] = 365,
+    session: AsyncSession = Depends(get_session),
+) -> list[UsageDay]:
+    response.headers["Cache-Control"] = "no-store"
+    return [UsageDay(**row) for row in await queries.usage_daily(session, days)]
+
+
+@router.get("/stats/usage/models", response_model=list[UsageModelStat])
+async def stats_usage_models(
+    response: Response,
+    session: AsyncSession = Depends(get_session),
+) -> list[UsageModelStat]:
+    response.headers["Cache-Control"] = "no-store"
+    return [UsageModelStat(**row) for row in await queries.usage_by_model(session)]
+
+
+@router.get("/stats/usage/upstreams", response_model=list[UsageUpstreamStat])
+async def stats_usage_upstreams(
+    response: Response,
+    session: AsyncSession = Depends(get_session),
+) -> list[UsageUpstreamStat]:
+    response.headers["Cache-Control"] = "no-store"
+    return [UsageUpstreamStat(**row) for row in await queries.usage_by_upstream(session)]
+
+
+@router.get("/stats/usage/errors", response_model=list[UsageErrorRow])
+async def stats_usage_errors(
+    response: Response,
+    session: AsyncSession = Depends(get_session),
+) -> list[UsageErrorRow]:
+    response.headers["Cache-Control"] = "no-store"
+    return [UsageErrorRow(**row) for row in await queries.usage_errors(session)]
 
 
 def _encode_cursor(created_at: datetime, log_id: uuid.UUID) -> str:
