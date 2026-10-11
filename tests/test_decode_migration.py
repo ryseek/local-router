@@ -28,3 +28,20 @@ async def test_historical_decode_repair(monkeypatch, add_request_log, client):
     stats = (await client.get("/api/stats/summary?window=1h")).json()
     assert stats["requests"] == 2
     assert stats["decode_tps_avg"] == pytest.approx(10)
+
+
+async def test_burst_decode_nulled(monkeypatch, add_request_log, client):
+    burst = await add_request_log(stream=True, ttft_ms=1007, duration_ms=1009,
+                                  completion_tokens=34, prompt_tokens=32632,
+                                  decode_tps=16500.0)
+    normal = await add_request_log(stream=True, ttft_ms=250, duration_ms=6250,
+                                   completion_tokens=61, decode_tps=10.0)
+    module = runpy.run_path(str(Path(__file__).parents[1] / "alembic/versions/0008_decode_plausibility.py"))
+    statements = []
+    monkeypatch.setattr(module["op"], "execute", statements.append)
+    module["upgrade"]()
+    async with session_scope() as session:
+        for sql in statements:
+            await session.execute(text(sql))
+    assert (await client.get(f"/api/requests/{burst.id}")).json()["decode_tps"] is None
+    assert (await client.get(f"/api/requests/{normal.id}")).json()["decode_tps"] == 10.0

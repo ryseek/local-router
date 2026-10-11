@@ -39,3 +39,11 @@ def test_single_token_probe_is_not_decode_throughput():
 
 def test_first_token_is_excluded_from_decode_numerator():
     assert compute_rates(True, 500, 1500, 100, 2)[1] == 1.0
+
+
+def test_buffered_burst_is_not_decode_throughput():
+    # Whole response flushed at once: 34 tokens 2 ms after the first, as
+    # observed on TensorFold with large prompts.
+    prefill, decode = compute_rates(True, 1007, 1009, 32632, 34)
+    assert prefill == 32632 / 1.007
+    assert decode is None

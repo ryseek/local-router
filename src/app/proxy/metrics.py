@@ -22,6 +22,14 @@ logger = logging.getLogger("app.proxy.metrics")
 ERROR_TEXT_LIMIT = 2000
 CLIENT_LIMIT = 200
 
+# A completion delivered faster than this is a buffering artifact, not decode
+# throughput: some upstreams (e.g. TensorFold's playout buffer, speculative
+# drafting) flush the whole response at once, so duration - ttft collapses to
+# a few ms and the raw formula reports thousands of tok/s. 500 tok/s is far
+# above the fastest measured decode (~115-230 tok/s per request) and far
+# below any burst, so legitimate rows survive and bursts are dropped.
+MAX_DECODE_TPS = 500.0
+
 
 def compute_rates(
     stream: bool,
@@ -48,7 +56,9 @@ def compute_rates(
     decode = None
     decode_s = (duration_ms - ttft_ms) / 1000.0
     if completion_tokens and completion_tokens > 1 and decode_s > 0:
-        decode = (completion_tokens - 1) / decode_s
+        rate = (completion_tokens - 1) / decode_s
+        if rate <= MAX_DECODE_TPS:
+            decode = rate
     return prefill, decode
 
 
