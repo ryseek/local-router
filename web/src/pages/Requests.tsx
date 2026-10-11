@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from "react"
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery } from "@tanstack/react-query"
 import { api, type Modality, type Outcome, type RequestFilters, type RequestLog } from "@/lib/api"
 import { ago, int, ms, tokPerSec } from "@/lib/format"
 import { Button } from "@/components/ui/button"
@@ -82,11 +82,10 @@ function Detail({ label, value }: { label: string; value: ReactNode }) {
 }
 
 export default function Requests() {
-  const queryClient = useQueryClient()
   const [filters, setFilters] = useState<FilterState>(defaultFilters)
   const [selected, setSelected] = useState<RequestLog | null>(null)
   const [pageSize, setPageSize] = useState(50)
-  const [view, setView] = useState<"log" | "usage">("log")
+  const [view, setView] = useState<"log" | "usage">("usage")
   const [cursors, setCursors] = useState<(string | undefined)[]>([undefined])
   const topRef = useRef<HTMLDivElement>(null)
   const page = cursors.length
@@ -107,8 +106,8 @@ export default function Requests() {
   const q = useQuery({
     queryKey: ["requests", apiFilters],
     queryFn: () => api.listRequests(apiFilters),
-    // Keep visited pages stable while inspecting history. Refresh returns to
-    // the latest requests explicitly, without shifting a page in the background.
+    // Keep visited pages stable while inspecting history, without shifting a
+    // page in the background.
     staleTime: Infinity,
     refetchOnWindowFocus: false,
     enabled: view === "log",
@@ -163,12 +162,6 @@ export default function Requests() {
             <Button size="sm" variant={view === "log" ? "secondary" : "ghost"} aria-pressed={view === "log"} className={view === "log" ? "bg-background shadow-none" : "text-muted-foreground"} onClick={() => setView("log")}>Log</Button>
             <Button size="sm" variant={view === "usage" ? "secondary" : "ghost"} aria-pressed={view === "usage"} className={view === "usage" ? "bg-background shadow-none" : "text-muted-foreground"} onClick={() => setView("usage")}>Usage</Button>
           </div>
-          {view === "log" && (
-            <Button variant="outline" size="sm" disabled={q.isFetching} onClick={() => {
-              setCursors([undefined])
-              void queryClient.invalidateQueries({ queryKey: ["requests"] })
-            }}>Refresh latest</Button>
-          )}
         </div>
       </div>
 
