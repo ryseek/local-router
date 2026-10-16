@@ -19,6 +19,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Switch } from "@/components/ui/switch"
 import { Usage } from "@/components/usage"
 import {
   Table,
@@ -87,6 +88,7 @@ export default function Requests() {
   const [pageSize, setPageSize] = useState(50)
   const [view, setView] = useState<"log" | "usage">("usage")
   const [cursors, setCursors] = useState<(string | undefined)[]>([undefined])
+  const [auto, setAuto] = useState(true)
   const topRef = useRef<HTMLDivElement>(null)
   const page = cursors.length
 
@@ -107,13 +109,18 @@ export default function Requests() {
     queryKey: ["requests", apiFilters],
     queryFn: () => api.listRequests(apiFilters),
     // Keep visited pages stable while inspecting history, without shifting a
-    // page in the background.
+    // page in the background. Auto-refresh therefore only polls the newest
+    // page; deeper pages stay frozen until revisited.
     staleTime: Infinity,
     refetchOnWindowFocus: false,
     enabled: view === "log",
+    refetchInterval: view === "log" && auto && page === 1 ? 5_000 : false,
   })
 
   const items = q.data?.items ?? []
+  // Background auto-refreshes shouldn't flicker the controls; only treat a
+  // fetch as blocking when the user navigated (page ≥ 2 or auto off).
+  const busy = q.isFetching && !(auto && view === "log" && page === 1)
   const changePage = (next: (string | undefined)[]) => {
     setCursors(next)
     topRef.current?.scrollIntoView({ block: "start" })
@@ -129,9 +136,9 @@ export default function Requests() {
         Page {page}{q.isPending ? " · Loading…" : items.length > 0 ? ` · Requests ${((page - 1) * pageSize + 1).toLocaleString()}–${((page - 1) * pageSize + items.length).toLocaleString()}` : ""}
       </p>
       <div className="flex items-center gap-2">
-        <Button variant="outline" size="sm" disabled={page === 1 || q.isFetching} onClick={() => changePage([undefined])}>First</Button>
-        <Button variant="outline" size="sm" disabled={page === 1 || q.isFetching} onClick={() => changePage(cursors.slice(0, -1))}>Previous</Button>
-        <Button variant="outline" size="sm" disabled={!q.data?.next_cursor || q.isFetching || q.isError} onClick={() => { if (q.data?.next_cursor) changePage([...cursors, q.data.next_cursor]) }}>Next</Button>
+        <Button variant="outline" size="sm" disabled={page === 1 || busy} onClick={() => changePage([undefined])}>First</Button>
+        <Button variant="outline" size="sm" disabled={page === 1 || busy} onClick={() => changePage(cursors.slice(0, -1))}>Previous</Button>
+        <Button variant="outline" size="sm" disabled={!q.data?.next_cursor || busy || q.isError} onClick={() => { if (q.data?.next_cursor) changePage([...cursors, q.data.next_cursor]) }}>Next</Button>
       </div>
     </nav>
   )
@@ -212,18 +219,25 @@ export default function Requests() {
             {[25, 50, 100].map((size) => <option key={size} value={size}>{size}</option>)}
           </select>
         </label>
+        <div
+          className="flex items-center gap-2 text-xs text-muted-foreground"
+          title="Refresh the newest page every 5 seconds. Paused while you browse older pages."
+        >
+          <label htmlFor="auto-refresh" className="cursor-pointer">Auto-refresh</label>
+          <Switch id="auto-refresh" size="sm" checked={auto} onCheckedChange={setAuto} aria-label="Auto-refresh request log" />
+        </div>
       </div>
 
       {q.isError && (
         <div className="flex flex-wrap items-center gap-3" role="alert">
           <p className="text-sm text-destructive">Failed to load requests: {q.error.message}</p>
-          <Button variant="outline" size="sm" disabled={q.isFetching} onClick={() => void q.refetch()}>Retry</Button>
+          <Button variant="outline" size="sm" disabled={busy} onClick={() => void q.refetch()}>Retry</Button>
         </div>
       )}
 
       {pagination("Top")}
 
-      <div className="min-w-0 rounded-xl border" aria-busy={q.isFetching}>
+      <div className="min-w-0 rounded-xl border" aria-busy={busy}>
         <Table>
           <TableHeader>
             <TableRow>
