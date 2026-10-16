@@ -16,7 +16,7 @@ import json
 import logging
 import time
 import uuid
-from typing import Any, Callable, Literal
+from typing import Any, Literal
 
 import anyio
 import httpx
@@ -354,12 +354,14 @@ class _LiveStreamingResponse(StreamingResponse):
         try:
             await super().__call__(scope, receive, send)
         finally:
-            self.live.finish(self.live_id, "cancelled")  # idempotent; pump owns the outcome
+            # aclose first so a pump that ran owns the outcome; the forced
+            # "cancelled" only covers the pump-never-started case (idempotent).
             with anyio.CancelScope(shield=True):
                 try:
                     await self.body_iterator.aclose()
                 finally:
                     await self.upstream_resp.aclose()
+            self.live.finish(self.live_id, "cancelled")
 
 
 async def _handle_stream(*, live: LiveStreams, **kwargs) -> Response:
@@ -441,7 +443,11 @@ async def _open_stream(
                             has_live_usage=scanner.has_live_usage)
                 yield chunk
         except (asyncio.CancelledError, GeneratorExit):
-            outcome = "cancelled"
+            # Client hung up. If the upstream already declared its logical end
+            # (finish_reason / response.completed), the full response was
+            # generated — agents routinely cut the connection right after the
+            # final frame instead of draining the usage/[DONE] tail.
+            outcome = "ok" if scanner.stream_finished else "cancelled"
             raise
         except httpx.HTTPError as exc:
             outcome = "upstream_error"

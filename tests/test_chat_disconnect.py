@@ -69,7 +69,7 @@ def _scope():
     }
 
 
-async def _drive_then_cancel(app, body, *, require_data):
+async def _drive_then_cancel(app, body, *, require_data, until: bytes | None = None):
     """Run the ASGI app; once the desired response body message is observed,
     cancel the task (client-gone semantics) and let it settle."""
     payload = json.dumps(body).encode()
@@ -94,7 +94,10 @@ async def _drive_then_cancel(app, body, *, require_data):
             msg = await asyncio.wait_for(queue.get(), timeout=5)
             if msg["type"] != "http.response.body" or not msg.get("body"):
                 continue
-            if not require_data or b"data:" in msg["body"]:
+            if until is not None:
+                if until in msg["body"]:
+                    break
+            elif not require_data or b"data:" in msg["body"]:
                 break
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -203,3 +206,34 @@ async def test_mid_stream_upstream_failure_records_upstream_error(
     assert row.completion_tokens == tokens.estimate_completion("partial words") > 0
     assert row.ttft_ms is not None
     assert row.upstream_id == up.id
+
+
+async def test_disconnect_after_finish_reason_records_ok(
+    make_client, add_upstream, add_model, make_upstream_transport
+):
+    """Agents cut the connection right after the final frame instead of
+    draining the usage/[DONE] tail: the response was complete, so the row is
+    'ok', not 'cancelled'."""
+    up = await add_upstream(name="u1")
+    await add_model(up, model_id="model-1")
+    finish = b'data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n'
+    # generous inter-chunk delay so the cancel lands before the usage tail
+    chunks = [_sse("Aaa bbb ccc"), finish, _sse("Ddd"), _sse("[DONE]")]
+    transport = make_upstream_transport(chunks=chunks, delay=0.05)
+    client, app = make_client(
+        client_factory=lambda up_: httpx.AsyncClient(
+            transport=transport, base_url=up_.base_url
+        )
+    )
+
+    await _drive_then_cancel(app, BODY, require_data=False, until=b"finish_reason")
+
+    row = await _wait_row("ok")
+    assert app.state.live_streams.snapshot()["active_count"] == 0
+    assert app.state.live_streams.snapshot()["recent"][0]["phase"] == "ok"
+    assert row.stream is True
+    # the abort beat the usage frame -> full text estimated, no upstream counts
+    assert row.token_source == "estimated"
+    assert row.completion_tokens == tokens.estimate_completion("Aaa bbb ccc") > 0
+    assert row.ttft_ms is not None
+    assert row.upstream_id == up.id and row.upstream_name == "u1"

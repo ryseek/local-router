@@ -103,6 +103,7 @@ class SseScanner:
         self._event_at: float | None = None
         self._usage: dict | None = None  # last non-null usage wins (raw form)
         self._text: list[str] = []
+        self._stream_finished = False
 
     @property
     def first_token_at(self) -> float | None:
@@ -117,6 +118,11 @@ class SseScanner:
     @property
     def has_live_usage(self) -> bool:
         return self._has_live_usage
+
+    @property
+    def stream_finished(self) -> bool:
+        """The upstream declared a logical end (finish_reason / response.completed)."""
+        return self._stream_finished
 
     def _record_usage(self, usage: dict, choices: Any = None) -> None:
         self._usage = usage
@@ -201,6 +207,11 @@ class SseScanner:
             choices = obj.get("choices")
             if isinstance(usage, dict):
                 self._record_usage(usage, choices)
+            if isinstance(choices, list) and any(
+                isinstance(choice, dict) and choice.get("finish_reason") is not None
+                for choice in choices
+            ):
+                self._stream_finished = True
             if isinstance(choices, list) and choices and isinstance(choices[0], dict):
                 delta = choices[0].get("delta")
                 if isinstance(delta, dict):
@@ -232,9 +243,14 @@ class SseScanner:
                 if isinstance(delta, str):
                     self._text.append(delta)
             elif event_type == "response.completed":
+                self._stream_finished = True
                 usage = obj.get("usage")
                 if not isinstance(usage, dict):
                     response = obj.get("response")
                     usage = response.get("usage") if isinstance(response, dict) else None
                 if isinstance(usage, dict):
                     self._record_usage(usage)
+            elif event_type == "response.incomplete":
+                # Generation was cut short (length/content filter), but the
+                # stream itself reached its logical end.
+                self._stream_finished = True
