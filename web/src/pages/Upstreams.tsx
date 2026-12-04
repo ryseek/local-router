@@ -204,6 +204,7 @@ function UpstreamDialog({ target, onClose }: { target: DialogTarget; onClose: ()
   const [baseUrl, setBaseUrl] = useState("")
   const [apiKey, setApiKey] = useState("")
   const [enabled, setEnabled] = useState(true)
+  const [nativeTokenStream, setNativeTokenStream] = useState(false)
 
   useEffect(() => {
     if (!target) return
@@ -211,6 +212,7 @@ function UpstreamDialog({ target, onClose }: { target: DialogTarget; onClose: ()
     setBaseUrl(editing?.base_url ?? "")
     setApiKey("")
     setEnabled(editing?.enabled ?? true)
+    setNativeTokenStream(editing?.native_token_stream ?? false)
   }, [target, editing])
 
   const mutation = useMutation({
@@ -237,13 +239,17 @@ function UpstreamDialog({ target, onClose }: { target: DialogTarget; onClose: ()
         name: name.trim(),
         base_url: url,
         enabled,
+        native_token_stream: nativeTokenStream,
         ...(key ? { api_key: key } : {}),
       }
       mutation.mutate({ mode: "edit", body })
     } else {
       mutation.mutate({
         mode: "create",
-        body: { name: name.trim(), base_url: url, api_key: key || null, enabled },
+        body: {
+          name: name.trim(), base_url: url, api_key: key || null, enabled,
+          native_token_stream: nativeTokenStream,
+        },
       })
     }
   }
@@ -289,6 +295,20 @@ function UpstreamDialog({ target, onClose }: { target: DialogTarget; onClose: ()
           <div className="flex items-center gap-2">
             <Switch id="up-enabled" checked={enabled} onCheckedChange={setEnabled} />
             <Label htmlFor="up-enabled">Enabled</Label>
+          </div>
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center gap-2">
+              <Switch
+                id="up-token-stream"
+                checked={nativeTokenStream}
+                onCheckedChange={setNativeTokenStream}
+              />
+              <Label htmlFor="up-token-stream">Native token stream</Label>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              TensorFold-style servers: injects the exact token-stream option so
+              live streams report tokens/second during a request.
+            </p>
           </div>
         </div>
         <DialogFooter>

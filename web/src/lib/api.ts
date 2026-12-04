@@ -43,6 +43,7 @@ export interface UpstreamOut {
   base_url: string
   has_api_key: boolean
   enabled: boolean
+  native_token_stream: boolean
   created_at: string
   models: ModelOut[]
 }
@@ -52,6 +53,7 @@ export interface UpstreamCreate {
   base_url: string
   api_key?: string | null
   enabled?: boolean
+  native_token_stream?: boolean
 }
 
 export interface UpstreamPatch {
@@ -59,6 +61,7 @@ export interface UpstreamPatch {
   base_url?: string
   api_key?: string | null
   enabled?: boolean
+  native_token_stream?: boolean
 }
 
 export interface ModelPatch {

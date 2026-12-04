@@ -56,6 +56,7 @@ def _to_out(upstream: Upstream, models: list[Model]) -> UpstreamOut:
         base_url=upstream.base_url,
         has_api_key=upstream.api_key is not None,
         enabled=upstream.enabled,
+        native_token_stream=upstream.native_token_stream,
         created_at=upstream.created_at,
         models=[ModelOut.model_validate(m) for m in models],
     )
@@ -85,6 +86,7 @@ async def create_upstream(
         base_url=body.base_url,  # normalized (trailing '/' stripped) by the schema
         api_key=body.api_key,
         enabled=body.enabled,
+        native_token_stream=body.native_token_stream,
     )
     session.add(upstream)
     await session.flush()
@@ -102,7 +104,7 @@ async def patch_upstream(
     upstream = await _get_upstream(session, upstream_id)
     fields = body.model_fields_set
 
-    for required in ("name", "base_url", "enabled"):
+    for required in ("name", "base_url", "enabled", "native_token_stream"):
         if required in fields and getattr(body, required) is None:
             raise RouterError(422, f"'{required}' cannot be null")
 
@@ -122,6 +124,8 @@ async def patch_upstream(
         connection_changed = True
     if "enabled" in fields:
         upstream.enabled = bool(body.enabled)
+    if "native_token_stream" in fields:
+        upstream.native_token_stream = bool(body.native_token_stream)
 
     await session.flush()
     await session.refresh(upstream)

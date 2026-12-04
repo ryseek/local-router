@@ -151,8 +151,12 @@ async def add_upstream():
         base_url: str = "http://fake-upstream",
         api_key: str | None = None,
         enabled: bool = True,
+        native_token_stream: bool = False,
     ) -> Upstream:
-        obj = Upstream(name=name, base_url=base_url, api_key=api_key, enabled=enabled)
+        obj = Upstream(
+            name=name, base_url=base_url, api_key=api_key, enabled=enabled,
+            native_token_stream=native_token_stream,
+        )
         async with session_scope() as s:
             s.add(obj)
             await s.flush()

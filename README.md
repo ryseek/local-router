@@ -205,6 +205,18 @@ total and its availability (`warming`, `unavailable`, or `ready`). Row rates
 are averages since the first generated output, using the same
 `(output_tokens - 1) / generation_seconds` convention as request-log decode speed.
 
+TensorFold-family servers report exact token counts mid-request through their
+native token-stream extension instead of vLLM's continuous usage. Flag such an
+upstream with **Native token stream** (API field `native_token_stream`,
+migration `0009`); the router then merges
+`stream_options.tensorfold_token_stream_version: 1` into streamed Chat
+Completions requests for it — never overriding a client-supplied value — and
+the engine's per-chunk `tensorfold_stream.token_count` anchors feed the live
+view exactly like continuous usage. The engine must support the extension
+(`tensorfold-native capabilities --json` reports `token_stream_versions: [1]`);
+servers that reject the option answer HTTP 400, so only flag servers that
+support it. Responses streams and non-streamed requests are never touched.
+
 Activity is metadata-only and held in memory, independent of database logging.
 The endpoint returns up to 50 active rows (counts include all active requests)
 and 20 recent completions retained for at most 15 seconds; the dashboard shows

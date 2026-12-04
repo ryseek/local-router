@@ -71,6 +71,34 @@ class _ProxyBody(BaseModel):
     stream: bool = False
 
 
+def _stream_options_to_inject(
+    body: dict, spec: EndpointSpec, native_token_stream: bool
+) -> dict[str, Any] | None:
+    """The stream_options a streamed request should carry, or None to keep the
+    client's body untouched.
+
+    `include_usage` keeps its original rule: injected only when the client sent
+    no stream_options at all. The native exact-token-stream version (TensorFold
+    family) is merged into client-supplied options for flagged chat upstreams
+    and never overrides a client-set value.
+    """
+    existing = body.get("stream_options")
+    has_key = "stream_options" in body
+    inject_include = spec.inject_stream_options and not has_key
+    inject_tokens = native_token_stream and spec.kind == "chat" and (
+        not has_key
+        or (isinstance(existing, dict) and "tensorfold_token_stream_version" not in existing)
+    )
+    if not inject_include and not inject_tokens:
+        return None
+    options: dict[str, Any] = dict(existing) if isinstance(existing, dict) else {}
+    if inject_include:
+        options["include_usage"] = True
+    if inject_tokens:
+        options["tensorfold_token_stream_version"] = 1
+    return options
+
+
 @router.post("/chat/completions")
 async def chat_completions(request: Request) -> Response:
     return await proxy_request(request, _CHAT)
@@ -151,16 +179,19 @@ async def proxy_request(request: Request, spec: EndpointSpec) -> Response:
         raise
     upstream_id: uuid.UUID = upstream.id
     upstream_name: str = upstream.name
+    native_token_stream: bool = bool(upstream.native_token_stream)
 
     headers = {"content-type": "application/json"}
     if upstream.api_key:
         headers["authorization"] = f"Bearer {upstream.api_key}"
 
     payload = raw
-    if stream and spec.inject_stream_options and "stream_options" not in body:
-        payload = json.dumps(
-            {**body, "stream_options": {"include_usage": True}}, ensure_ascii=False
-        ).encode("utf-8")
+    if stream:
+        options = _stream_options_to_inject(body, spec, native_token_stream)
+        if options is not None:
+            payload = json.dumps(
+                {**body, "stream_options": options}, ensure_ascii=False
+            ).encode("utf-8")
 
     kwargs = dict(
         t0=t0,

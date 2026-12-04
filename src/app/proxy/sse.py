@@ -203,6 +203,16 @@ class SseScanner:
         if not isinstance(obj, dict):
             return
         if self._adapter == "chat":
+            # TensorFold-family streams anchor every ordinary chunk with the
+            # cumulative count of engine-committed tokens. Same strictness as
+            # usage records: whole non-negative ints only, never coerced. A
+            # usage dict in this or any later event stays authoritative.
+            anchor = obj.get("tensorfold_stream")
+            if isinstance(anchor, dict):
+                count = anchor.get("token_count")
+                if type(count) is int and count >= 0:
+                    self._output_tokens = count
+                    self._has_live_usage = True
             usage = obj.get("usage")
             choices = obj.get("choices")
             if isinstance(usage, dict):

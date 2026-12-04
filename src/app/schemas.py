@@ -36,6 +36,7 @@ class UpstreamCreate(BaseModel):
     base_url: str
     api_key: str | None = None
     enabled: bool = True
+    native_token_stream: bool = False
 
     @field_validator("base_url")
     @classmethod
@@ -51,6 +52,7 @@ class UpstreamPatch(BaseModel):
     base_url: str | None = None
     api_key: str | None = None
     enabled: bool | None = None
+    native_token_stream: bool | None = None
 
     @field_validator("base_url")
     @classmethod
@@ -108,6 +110,7 @@ class UpstreamOut(BaseModel):
     base_url: str
     has_api_key: bool
     enabled: bool
+    native_token_stream: bool
     created_at: datetime
     models: list[ModelOut] = []
 
