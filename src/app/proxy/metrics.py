@@ -25,10 +25,11 @@ CLIENT_LIMIT = 200
 # A completion delivered faster than this is a buffering artifact, not decode
 # throughput: some upstreams (e.g. TensorFold's playout buffer, speculative
 # drafting) flush the whole response at once, so duration - ttft collapses to
-# a few ms and the raw formula reports thousands of tok/s. 500 tok/s is far
-# above the fastest measured decode (~115-230 tok/s per request) and far
-# below any burst, so legitimate rows survive and bursts are dropped.
-MAX_DECODE_TPS = 500.0
+# a few ms and the raw formula reports thousands of tok/s. 2000 tok/s is far
+# above the fastest measured decode (~450-1100 tok/s per request on the fast
+# upstreams, incl. multi-hundred-token responses streamed over hundreds of ms)
+# and far below any burst, so legitimate rows survive and bursts are dropped.
+MAX_DECODE_TPS = 2000.0
 
 
 def compute_rates(

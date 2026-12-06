@@ -1,5 +1,7 @@
 """compute_rates: prefill/decode observability rules."""
 
+import pytest
+
 from app.proxy.metrics import compute_rates
 
 
@@ -47,3 +49,17 @@ def test_buffered_burst_is_not_decode_throughput():
     prefill, decode = compute_rates(True, 1007, 1009, 32632, 34)
     assert prefill == 32632 / 1.007
     assert decode is None
+
+
+def test_fast_plausible_decode_survives_cap():
+    # Fast upstreams genuinely decode at ~500-1100 tok/s; such rows used to be
+    # nulled by the old 500 tok/s cap and must keep their rate now.
+    _, decode = compute_rates(True, 122, 271, 15056, 86)
+    assert decode == pytest.approx(85 / 0.149)
+
+
+def test_cap_boundary():
+    # 20 subsequent tokens in exactly 10 ms -> rate equal to the cap survives;
+    # anything faster is treated as a buffering artifact.
+    assert compute_rates(True, 100, 110, 10, 21)[1] == 2000.0
+    assert compute_rates(True, 100, 109, 10, 21)[1] is None

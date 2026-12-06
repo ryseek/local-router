@@ -92,7 +92,7 @@ make web-dev    # SPA on :5173 with /api + /v1 proxied to :8000
 | `uncached_prefill_tps` | Cache-adjusted estimate: `uncached_prompt_tokens / (ttft_ms/1000)`; NULL when cache usage or token timing is unavailable |
 | `cached_prompt_tokens` | Upstream-reported prompt tokens read from cache; NULL means unknown, 0 means an explicit miss |
 | `uncached_prompt_tokens` | Upstream prompt count minus cached tokens, only when valid cache usage is reported |
-| `decode_tps` | `(completion_tokens − 1) / ((duration_ms − ttft_ms)/1000)` — streaming rows with at least two output tokens; NULL when the implied rate exceeds 500 tok/s, i.e. the upstream flushed a buffered response at once rather than streaming (some TensorFold playout buffers do) |
+| `decode_tps` | `(completion_tokens − 1) / ((duration_ms − ttft_ms)/1000)` — streaming rows with at least two output tokens; NULL when the implied rate exceeds 2000 tok/s, i.e. the upstream flushed a buffered response at once rather than streaming (some TensorFold playout buffers do) |
 | `token_source` | `upstream` = server `usage`; `estimated` = local tiktoken fallback (BPE counts are approximations); `mixed` = prompt upstream, completion estimated (stream cut before the usage chunk); `none` = no counts |
 | `outcome` | `ok`, `cancelled` (client disconnected), `upstream_error`, `client_error`, `router_error` |
 
