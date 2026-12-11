@@ -1,7 +1,7 @@
 [project]
 name = "local-router"
 version = "0.1.0"
-description = "OpenAI-compatible observability router for local LLM inference"
+description = "Self-hosted OpenAI-compatible gateway for local LLMs"
 requires-python = ">=3.12,<3.14"
 dependencies = [
     "alembic>=1.14",

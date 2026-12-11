@@ -14,3 +14,7 @@ dist/
 /deploy/
 /scripts/deploy.sh
 .DS_Store
+
+web/dist-demo/
+.env.*
+!.env.example

@@ -13,8 +13,9 @@ web-dev:
 	npm run dev --prefix web
 
 db-test:
-	docker compose up -d db
-	docker compose exec -T db psql -v ON_ERROR_STOP=0 -U router postgres -c "CREATE DATABASE router_test;"
+	docker compose up -d --wait db
+	echo "SELECT 'CREATE DATABASE router_test' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'router_test') \gexec" | \
+		docker compose exec -T db psql -v ON_ERROR_STOP=1 -U router postgres
 
 test:
 	DATABASE_URL=$(TEST_DB) uv run pytest

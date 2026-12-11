@@ -13,3 +13,11 @@ scripts
 Makefile
 docker-compose.yml
 README.md
+
+web/dist-demo
+deploy
+compose.prod.yml
+.env*
+web/.env*
+docs
+.github

@@ -1,4 +1,4 @@
-import { createBrowserRouter, RouterProvider } from "react-router"
+import { createBrowserRouter, createHashRouter, RouterProvider } from "react-router"
 import { AppShell } from "@/components/app-shell"
 import { Toaster } from "@/components/ui/sonner"
 import Dashboard from "@/pages/Dashboard"
@@ -6,7 +6,8 @@ import Models from "@/pages/Models"
 import Requests from "@/pages/Requests"
 import Upstreams from "@/pages/Upstreams"
 
-const router = createBrowserRouter([
+const createRouter = import.meta.env.MODE === "demo" ? createHashRouter : createBrowserRouter
+const router = createRouter([
   {
     path: "/",
     element: <AppShell />,

@@ -1,3 +1,5 @@
+import { createDemoApi } from "./demo"
+
 /** Typed fetch client — mirrors the backend (admin + stats) response shapes exactly. */
 
 export type ReasoningLevel = "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
@@ -363,7 +365,7 @@ function requestsQuery(filters: RequestFilters): string {
   return q ? `?${q}` : ""
 }
 
-export const api = {
+const httpApi = {
   // Admin: upstreams
   listUpstreams: () => request<UpstreamOut[]>("/api/upstreams"),
   createUpstream: (body: UpstreamCreate) =>
@@ -399,3 +401,6 @@ export const api = {
   usageUpstreams: () => request<UsageUpstreamStat[]>("/api/stats/usage/upstreams"),
   usageErrors: () => request<UsageErrorRow[]>("/api/stats/usage/errors"),
 }
+
+export type RouterApi = typeof httpApi
+export const api: RouterApi = import.meta.env.MODE === "demo" ? createDemoApi() : httpApi

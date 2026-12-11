@@ -440,7 +440,7 @@ export function Usage() {
         <div>
           <p className="text-sm text-muted-foreground">Proxied tokens</p>
           <div className="mt-1 text-5xl font-semibold tracking-tight tabular-nums">{o ? compact(o.prompt_tokens + o.completion_tokens) : loading ? <Skeleton className="h-12 w-44" /> : "—"}</div>
-          <p className="mt-2 text-sm text-muted-foreground">Requests proxied through this controller</p>
+          <p className="mt-2 text-sm text-muted-foreground">Input and output tokens across all upstreams</p>
         </div>
         <StatStrip>
           <StripItem label="Requests" value={o ? int(o.requests) : loadingCell} />
@@ -458,21 +458,21 @@ export function Usage() {
       <Tabs value={tab} onValueChange={(value) => setTab(value as typeof tab)}>
         <TabsList variant="line" aria-label="Usage breakdown" className="w-full justify-start">
           {TABS.map(({ value, label, icon: Icon }) => (
-            <TabsTrigger key={value} value={value} className="px-3">
-              <Icon /> {label}
+            <TabsTrigger key={value} value={value} className="px-1 text-xs sm:px-3 sm:text-sm">
+              <Icon className="hidden sm:block" /> {label}
             </TabsTrigger>
           ))}
         </TabsList>
         <TabsContent value="models" className="flex flex-col gap-6 pt-4">
-          <SectionTitle title="By model" caption="What each model was asked to do and how fast it did it — prefill, decode, time to first token, and the tail of the latency distribution." />
+          <SectionTitle title="By model" caption="Compare token usage, cache hits, and inference speed across models." />
           {modelsQ.isPending ? <Skeleton className="h-52 w-full" /> : modelsQ.data?.length ? <ModelsPanel models={modelsQ.data} /> : <p className="py-8 text-center text-sm text-muted-foreground">No models have served a request yet.</p>}
         </TabsContent>
         <TabsContent value="activity" className="flex flex-col gap-6 pt-4">
-          <SectionTitle title="Activity" caption="Where the traffic landed — peaks, streaks, and the daily rhythm of the past year." />
+          <SectionTitle title="Activity" caption="Daily requests and token usage over the past year." />
           {dailyQ.isPending ? <Skeleton className="h-52 w-full" /> : <ActivityPanel days={days} />}
         </TabsContent>
         <TabsContent value="controller" className="flex flex-col gap-6 pt-4">
-          <SectionTitle title="By controller" caption="How each upstream carried its share of the traffic." />
+          <SectionTitle title="By controller" caption="Requests, latency, and decode speed by upstream." />
           {upstreamsQ.isPending ? <Skeleton className="h-52 w-full" /> : upstreamsQ.data?.length ? <ControllerPanel upstreams={upstreamsQ.data} /> : <p className="py-8 text-center text-sm text-muted-foreground">No upstream has served a request yet.</p>}
         </TabsContent>
         <TabsContent value="errors" className="flex flex-col gap-6 pt-4">

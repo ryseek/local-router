@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from "react"
+import { Fragment, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ChevronRight, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react"
 import { toast } from "sonner"
@@ -200,20 +200,11 @@ function UpstreamDialog({ target, onClose }: { target: DialogTarget; onClose: ()
   const queryClient = useQueryClient()
   const editing = target?.mode === "edit" ? target.upstream : null
 
-  const [name, setName] = useState("")
-  const [baseUrl, setBaseUrl] = useState("")
+  const [name, setName] = useState(editing?.name ?? "")
+  const [baseUrl, setBaseUrl] = useState(editing?.base_url ?? "")
   const [apiKey, setApiKey] = useState("")
-  const [enabled, setEnabled] = useState(true)
-  const [nativeTokenStream, setNativeTokenStream] = useState(false)
-
-  useEffect(() => {
-    if (!target) return
-    setName(editing?.name ?? "")
-    setBaseUrl(editing?.base_url ?? "")
-    setApiKey("")
-    setEnabled(editing?.enabled ?? true)
-    setNativeTokenStream(editing?.native_token_stream ?? false)
-  }, [target, editing])
+  const [enabled, setEnabled] = useState(editing?.enabled ?? true)
+  const [nativeTokenStream, setNativeTokenStream] = useState(editing?.native_token_stream ?? false)
 
   const mutation = useMutation({
     mutationFn: (input: { mode: "create"; body: UpstreamCreate } | { mode: "edit"; body: UpstreamPatch }) =>
@@ -287,9 +278,10 @@ function UpstreamDialog({ target, onClose }: { target: DialogTarget; onClose: ()
             <Input
               id="up-key"
               type="password"
+              disabled={import.meta.env.MODE === "demo"}
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
-              placeholder={editing?.has_api_key ? "unchanged — leave empty to keep" : "optional"}
+              placeholder={import.meta.env.MODE === "demo" ? "Disabled in demo" : editing?.has_api_key ? "unchanged — leave empty to keep" : "optional"}
             />
           </div>
           <div className="flex items-center gap-2">
@@ -509,7 +501,7 @@ export default function Upstreams() {
         </Table>
       </div>
 
-      <UpstreamDialog target={dialogTarget} onClose={() => setDialogTarget(null)} />
+      {dialogTarget && <UpstreamDialog target={dialogTarget} onClose={() => setDialogTarget(null)} />}
 
       <Dialog open={deleting !== null} onOpenChange={(open) => !open && setDeleting(null)}>
         <DialogContent>

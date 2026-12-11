@@ -308,7 +308,7 @@ export default function Requests() {
       )}
 
       <Sheet open={selected !== null} onOpenChange={(open) => !open && setSelected(null)}>
-        <SheetContent side="right" className="w-[440px] overflow-y-auto sm:max-w-[440px]">
+        <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-[440px]">
           <SheetHeader>
             <SheetTitle>Request detail</SheetTitle>
             <SheetDescription>{selected?.id}</SheetDescription>

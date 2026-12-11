@@ -17,6 +17,13 @@ export function AppShell() {
           <span className="size-2 rounded-full bg-emerald-400" aria-hidden />
           local-router
         </div>
+        {import.meta.env.MODE === "demo" && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 pb-4 text-xs text-muted-foreground">
+            <strong className="font-medium text-emerald-400">Interactive demo</strong>
+            <span>Sample data. Reload to reset changes.</span>
+            <a className="underline underline-offset-4 hover:text-foreground" href="https://github.com/ryseek/local-router">View on GitHub ↗</a>
+          </div>
+        )}
         <nav className="grid grid-cols-4 gap-1 px-2 pb-3 text-sm md:flex md:flex-col">
           {links.map(({ to, label, icon: Icon }) => (
             <NavLink
