@@ -73,6 +73,7 @@ jobs:
     permissions:
       pages: write
       id-token: write
+      statuses: write
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
@@ -82,3 +83,39 @@ jobs:
     steps:
       - id: deploy
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      # The external controller waits for this workflow to finish. Only it can
+      # verify production, so record the wait here without blocking promotion.
+      - name: Mark production as queued
+        if: github.event_name == 'push'
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY"
+          queued="Waiting for production controller"
+          production_description() {
+            gh api "$api/commits/$1/status" | jq -r '.statuses[] | select(.context == "production/deploy") | .description'
+          }
+          mark_superseded() {
+            gh api --silent "$api/statuses/$1" -f context=production/deploy \
+              -f state=error -f description="Superseded by a newer main commit"
+          }
+
+          # A fast second push can replace a queued release between polls.
+          if [[ "$PREVIOUS" =~ ^[0-9a-f]{40}$ && "$(production_description "$PREVIOUS")" == "$queued" ]]; then
+            mark_superseded "$PREVIOUS"
+          fi
+          # Never reset a verification result on a workflow rerun.
+          current=$(production_description "$GITHUB_SHA")
+          if [[ -z "$current" || "$current" == "Waiting for required checks" ]]; then
+            head=$(gh api "$api/commits/main/status" --jq .sha)
+            if [[ "$head" == "$GITHUB_SHA" ]]; then
+              gh api --silent "$api/statuses/$GITHUB_SHA" -f context=production/deploy \
+                -f state=pending -f description="$queued"
+            else
+              mark_superseded "$GITHUB_SHA"
+            fi
+          fi

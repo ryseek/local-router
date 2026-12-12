@@ -59,3 +59,9 @@ Run `npm run build:demo` from `web/` to build `web/dist-demo`. Serve that
 directory with a static HTTP server. Hash routes keep deep links working
 under the GitHub Pages project path. The [workflow](../.github/workflows/checks.yml)
 publishes only this directory after both test jobs pass on `main`.
+
+On `ryseek/local-router`, the **production/deploy** commit status tracks the
+maintainer’s live instance separately from the Pages demo. The workflow marks
+the release as waiting. The deployment controller reports the build and rollout,
+then verifies the running image and API before marking the commit successful.
+Forks skip this integration.
