@@ -23,6 +23,7 @@ export function int(value: number | null | undefined): string {
   if (value == null || !Number.isFinite(value)) return EMPTY
   const v = Math.round(value)
   const a = Math.abs(v)
+  if (a >= 1_000_000_000) return compact(v)
   if (a >= 1_000_000) return `${(v / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`
   if (a >= 1_000) return `${(v / 1_000).toFixed(1).replace(/\.0$/, "")}k`
   return String(v)

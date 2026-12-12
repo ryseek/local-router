@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Link } from "react-router"
-import { ArrowUpRight, Database, Gauge, Layers, RefreshCw, Timer, type LucideIcon } from "lucide-react"
+import { ArrowDownUp, ArrowUpRight, Gauge, Layers, RefreshCw, Timer, type LucideIcon } from "lucide-react"
 import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
 import { api, type SeriesItem, type StatsWindow } from "@/lib/api"
 import { int, ms, tokPerSec } from "@/lib/format"
@@ -68,6 +68,7 @@ export default function Dashboard() {
   const s = summaryQ.data
   const items = seriesQ.data ?? []
   const failed = summaryQ.isError || seriesQ.isError
+  const totalTokens = s && s.prompt_tokens + s.completion_tokens
   const known = s ? s.cache_hits + s.cache_misses : 0
   const knownTokens = s ? s.cached_prompt_tokens + s.uncached_prompt_tokens : 0
   const reuse = s && knownTokens > 0 ? s.cached_prompt_tokens / knownTokens * 100 : null
@@ -96,8 +97,12 @@ export default function Dashboard() {
         detail={s?.requests ? `${int(s.errors)} errors · ${(s.errors / s.requests * 100).toFixed(1)}%` : "Across all upstreams"} />
       <Stat icon={Gauge} label="Decode speed" value={s ? tokPerSec(s.decode_tps_avg) : summaryQ.isPending ? loading : "—"} detail="Average per stream" />
       <Stat icon={Timer} label="First token · p95" value={s ? ms(s.ttft_p95_ms) : summaryQ.isPending ? loading : "—"} detail={`Median ${ms(s?.ttft_p50_ms)}`} />
-      <Stat icon={Database} label="Cache reuse" value={summaryQ.isPending ? loading : reuse == null ? "—" : `${reuse.toFixed(1)}%`}
-        detail={known ? `${int(s?.cached_prompt_tokens)} tokens reused` : "No cache reports"} />
+      <Stat icon={ArrowDownUp} label="Total tokens"
+        value={totalTokens != null ? <span title={`${totalTokens.toLocaleString()} tokens`}>{int(totalTokens)}</span> : summaryQ.isPending ? loading : "—"}
+        detail={s && <span className="flex flex-wrap gap-x-2 tabular-nums lg:gap-x-3">
+          <span title={`${s.prompt_tokens.toLocaleString()} input tokens`}>{int(s.prompt_tokens)} in</span>
+          <span title={`${s.completion_tokens.toLocaleString()} output tokens`}>{int(s.completion_tokens)} out</span>
+        </span>} />
     </dl>
 
     {s?.requests === 0 && <div className="rounded-xl border border-dashed p-6">
@@ -150,7 +155,9 @@ export default function Dashboard() {
             <div><dt className="text-muted-foreground">Miss requests</dt><dd className="mt-1 font-semibold tabular-nums">{s ? int(s.cache_misses) : "—"}</dd></div>
             <div><dt className="text-muted-foreground">Unknown</dt><dd className="mt-1 font-semibold tabular-nums">{s ? int(s.cache_unknown) : "—"}</dd></div>
           </dl>
-          <p className="mt-auto text-xs leading-relaxed text-muted-foreground">{known ? `${int(known)} of ${int(s?.requests)} requests report cache usage. A hit means at least one prompt token was reused; misses report zero.` : "Server cache activity is shown separately below. It cannot reconstruct per-request cache usage."}</p>
+          {known > 0 && <p className="mt-auto text-xs leading-relaxed text-muted-foreground">
+            {int(known)} of {int(s?.requests)} requests report cache usage. A hit means at least one prompt token was reused. Misses report zero.
+          </p>}
         </CardContent>
       </Card>
     </section>
@@ -164,7 +171,7 @@ export default function Dashboard() {
         <div>
           <h2 id="traffic-heading" className="text-lg font-semibold tracking-tight">Traffic & latency</h2>
           {s && <p className="mt-1 text-xs text-muted-foreground">
-            {int(s.ok)} completed · {int(s.cancelled)} cancelled · {int(s.prompt_tokens)} input tokens · {int(s.completion_tokens)} output tokens · {int(s.reasoning_tokens)} reasoning tokens
+            {int(s.ok)} completed · {int(s.cancelled)} cancelled · {int(s.reasoning_tokens)} reasoning tokens
           </p>}
         </div>
         <div className="flex items-center gap-3">

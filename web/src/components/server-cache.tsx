@@ -3,7 +3,6 @@ import { api, type StatsWindow } from "@/lib/api"
 import { int } from "@/lib/format"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Skeleton } from "@/components/ui/skeleton"
 
 const STATUS: Record<string, string> = {
   ok: "Receiving counters",
@@ -28,6 +27,14 @@ export function ServerCache({ window }: { window: StatsWindow }) {
     queryFn: () => api.serverCache(window),
     refetchInterval: 30_000,
   })
+  const servers = query.data?.filter((server) => (server.queried_tokens ?? 0) > 0) ?? []
+  const error = query.isError && (
+    <div className="flex flex-wrap items-center justify-between gap-3 text-sm" role="alert">
+      <span>Couldn’t refresh server cache statistics.{servers.length > 0 && " Showing the last snapshot."}</span>
+      <Button size="sm" variant="outline" onClick={() => void query.refetch()}>Retry server cache</Button>
+    </div>
+  )
+  if (!servers.length) return error
 
   return (
     <Card className="gap-4 shadow-none">
@@ -38,16 +45,9 @@ export function ServerCache({ window }: { window: StatsWindow }) {
         </CardDescription>
       </CardHeader>
       <CardContent>
-        {query.isPending && <Skeleton className="h-28 w-full" />}
-        {query.isError && (
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-3 text-sm" role="alert">
-            <span>Couldn’t refresh server cache statistics.{query.data ? " Showing the last snapshot." : ""}</span>
-            <Button size="sm" variant="outline" onClick={() => void query.refetch()}>Retry server cache</Button>
-          </div>
-        )}
-        {query.data?.length === 0 && <p className="py-4 text-sm text-muted-foreground">Add or enable an upstream to start collecting server cache statistics.</p>}
+        {error}
         <div className="divide-y">
-          {query.data?.map((server) => (
+          {servers.map((server) => (
             <section key={server.upstream_id} className="py-4 first:pt-0" aria-label={`Server cache for ${server.upstream_name}`}>
               <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                 <h3 className="min-w-0 break-all text-sm font-medium">{server.upstream_name}</h3>
@@ -60,13 +60,7 @@ export function ServerCache({ window }: { window: StatsWindow }) {
                 <div><dt className="text-xs text-muted-foreground">Observed / selected window</dt><dd className="mt-1 text-xl font-semibold tabular-nums">{duration(server.observed_seconds)} <span className="text-sm font-normal text-muted-foreground">/ {window}</span></dd></div>
               </dl>
               <p className="mt-4 text-xs leading-relaxed text-muted-foreground">
-                {server.queried_tokens == null
-                  ? server.status === "collecting"
-                    ? "Waiting for two successful samples, about 30 seconds apart. History builds from collection onward."
-                    : "This upstream must expose vLLM prefix cache counters at /metrics. Collection retries automatically every 30 seconds."
-                  : server.queried_tokens === 0
-                    ? "No cache lookups in the observed intervals. A hit rate is available once traffic arrives."
-                    : `${int(server.queried_tokens)} tokens queried across measured intervals.`}
+                {int(server.queried_tokens)} tokens queried across measured intervals.
                 {server.observed_to && ` Measured through ${new Date(server.observed_to).toLocaleTimeString()}.`}
                 {server.unmeasured_samples > 0 && ` ${int(server.unmeasured_samples)} baseline or interrupted samples excluded.`}
               </p>

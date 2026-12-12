@@ -53,6 +53,11 @@ describe("int", () => {
     expect(int(2_500_000)).toBe("2.5M")
     expect(int(999_999)).toBe("1000k")
   })
+  it("uses the usage dashboard's units for large token totals", () => {
+    expect(int(1_000_000_000)).toBe("1.00B")
+    expect(int(12_345_900_000)).toBe("12.35B")
+    expect(int(1_250_000_000_000)).toBe("1.25T")
+  })
   it("renders missing values as em dash", () => {
     expect(int(null)).toBe("—")
     expect(int(undefined)).toBe("—")

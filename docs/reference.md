@@ -101,8 +101,11 @@ for reported requests only. The dashboard shows unknown requests and reporting
 coverage so missing telemetry cannot inflate the apparent miss rate.
 
 The dashboard reads `/api/stats/summary` and `/api/stats/series`. Both accept
-a `window` of `1h`, `24h`, `7d` or `30d`. Series can be grouped by `model` or
-`upstream`. For individual requests, use the cursor returned by `/api/requests`.
+a `window` of `1h`, `24h`, `7d` or `30d`. **Total tokens** shows the sum of logged
+input and output tokens for that window, with each count shown underneath.
+Input includes cached tokens and output includes reasoning tokens.
+Series can be grouped by `model` or `upstream`. For individual requests, use the
+cursor returned by `/api/requests`.
 The **Usage** view counts a session for each distinct client user agent per
 day. The heatmap uses UTC days.
 
@@ -195,7 +198,9 @@ upstream. The first sample establishes a baseline. Counter decreases, creation-
 timestamp changes, engine/model changes, source-URL changes, failed scrapes, and
 gaps longer than 90 seconds establish a new baseline instead of adding lifetime
 totals. Baseline/interrupted samples are excluded and counted in the response.
-A zero-query interval has no hit rate. It is not reported as a 0% hit rate.
+A zero-query interval has no hit rate. The dashboard shows **Server prefix cache**
+only for upstreams with measured lookups in the selected window, including those
+with a 0% hit rate. The API still reports all enabled upstreams.
 
 Samples persist across restarts for about 30 days. Removing a server deletes
 its samples. Disabled servers are not polled. The sampler runs independently
