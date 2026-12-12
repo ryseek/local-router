@@ -220,6 +220,9 @@ async def test_live_api_receives_real_usage_without_changing_stream_bytes(
         during = (await client.get("/api/stats/live")).json()
         assert during["items"][0]["output_events"] == 1
         assert during["items"][0]["output_tokens"] == (17 if mode in {"continuous", "cancelled"} else None)
+        trace = during["items"][0]["history"]
+        assert trace["unit"] == ("tokens" if mode in {"continuous", "cancelled"} else "events")
+        assert trace["points"][-1][1] == (17 if trace["unit"] == "tokens" else 1)
         assert "private" not in json.dumps(during)
         if mode == "cancelled":
             task.cancel()
@@ -234,6 +237,9 @@ async def test_live_api_receives_real_usage_without_changing_stream_bytes(
         assert after["active_count"] == 0
         assert row["phase"] == ("cancelled" if mode == "cancelled" else "ok")
         assert row["output_tokens"] == (None if mode == "missing" else 17 if mode == "cancelled" else 23)
+        # A final usage-only total must not appear as a burst at the end.
+        assert row["history"]["unit"] == ("tokens" if mode == "cancelled" else "events")
+        assert row["history"]["points"][-1][1] == (17 if mode == "cancelled" else 1)
         assert "private" not in json.dumps(after)
     finally:
         finish.set()

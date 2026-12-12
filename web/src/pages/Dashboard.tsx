@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Link } from "react-router"
-import { ArrowUpRight, RefreshCw } from "lucide-react"
+import { ArrowUpRight, Database, Gauge, Layers, RefreshCw, Timer, type LucideIcon } from "lucide-react"
 import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
 import { api, type SeriesItem, type StatsWindow } from "@/lib/api"
 import { int, ms, tokPerSec } from "@/lib/format"
@@ -51,10 +51,10 @@ function Trend({ items, metric, window, empty }: { items: SeriesItem[]; metric: 
   </div>
 }
 
-function Stat({ label, value, detail }: { label: string; value: ReactNode; detail: ReactNode }) {
-  return <div className="min-w-0 px-4 py-5 sm:px-5">
-    <dt className="text-sm text-muted-foreground">{label}</dt>
-    <dd className="mt-2 text-2xl font-semibold tracking-tight tabular-nums">{value}</dd>
+function Stat({ icon: Icon, label, value, detail }: { icon: LucideIcon; label: string; value: ReactNode; detail: ReactNode }) {
+  return <div className="min-w-0 bg-card px-3 py-4 sm:px-5 sm:py-5">
+    <dt className="flex items-center gap-2 text-xs font-medium text-muted-foreground"><Icon className="size-4 max-sm:hidden" />{label}</dt>
+    <dd className="mt-2 text-xl font-semibold tracking-tight tabular-nums sm:text-2xl">{value}</dd>
     <dd className="mt-1 text-xs text-muted-foreground">{detail}</dd>
   </div>
 }
@@ -75,15 +75,13 @@ export default function Dashboard() {
   const refresh = () => { void summaryQ.refetch(); void seriesQ.refetch() }
 
   return <div className="mx-auto flex max-w-screen-2xl flex-col gap-6">
-    <header className="flex flex-wrap items-center justify-between gap-4">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Dashboard</h1>
-        <p className="mt-1 text-sm text-muted-foreground">Traffic, token reuse, and inference performance.</p>
-      </div>
+    <LiveActivity />
+
+    <header className="flex flex-wrap items-center justify-between gap-2">
+      <h2 className="text-lg font-semibold tracking-tight">Overview</h2>
       <div className="flex flex-wrap items-center gap-3">
-        <span className="text-xs text-muted-foreground" role="status">{failed ? "Refresh failed" : summaryQ.isPending ? "Connecting…" : "Refreshes every 10s"}</span>
-        <div className="flex rounded-lg bg-muted p-1" aria-label="Time window">
-          {WINDOWS.map((value) => <Button key={value} size="sm" variant={window === value ? "secondary" : "ghost"} aria-pressed={window === value} className={window === value ? "bg-background shadow-none" : "text-muted-foreground"} onClick={() => setWindow(value)}>{value}</Button>)}
+        <div className="flex rounded-lg bg-muted p-1" role="group" aria-label="Time window">
+          {WINDOWS.map((value) => <Button key={value} size="sm" variant="ghost" aria-pressed={window === value} className={`h-7 px-2 text-xs sm:px-3 ${window === value ? "bg-card shadow-sm dark:bg-accent" : "text-muted-foreground"}`} onClick={() => setWindow(value)}>{value}</Button>)}
         </div>
       </div>
     </header>
@@ -93,15 +91,13 @@ export default function Dashboard() {
       <Button variant="outline" size="sm" onClick={refresh}><RefreshCw className="size-4" /> Retry</Button>
     </div>}
 
-    <LiveActivity />
-
-    <dl className="grid grid-cols-2 divide-x divide-border overflow-hidden rounded-xl border bg-card lg:grid-cols-3 2xl:grid-cols-6">
-      <Stat label="Requests" value={s ? int(s.requests) : summaryQ.isPending ? loading : "—"} detail={s ? `${int(s.ok)} completed · ${int(s.cancelled)} cancelled` : "Across all upstreams"} />
-      <Stat label="Error rate" value={s ? s.requests ? `${(s.errors / s.requests * 100).toFixed(1)}%` : "—" : summaryQ.isPending ? loading : "—"} detail={s ? `${int(s.errors)} errors` : "Request outcomes"} />
-      <Stat label="Tokens in / out" value={s ? `${int(s.prompt_tokens)} / ${int(s.completion_tokens)}` : summaryQ.isPending ? loading : "—"} detail={s ? `${int(s.reasoning_tokens)} reasoning tokens` : "Prompt / completion"} />
-      <Stat label="Uncached prefill estimate" value={s ? tokPerSec(s.uncached_prefill_tps_p50) : summaryQ.isPending ? loading : "—"} detail="Median · uncached tokens/s" />
-      <Stat label="Decode speed" value={s ? tokPerSec(s.decode_tps_avg) : summaryQ.isPending ? loading : "—"} detail="Average output tokens/s" />
-      <Stat label="Time to first token" value={s ? ms(s.ttft_p95_ms) : summaryQ.isPending ? loading : "—"} detail="p95 · streaming requests" />
+    <dl className="-mt-2 grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border md:grid-cols-4">
+      <Stat icon={Layers} label="Requests" value={s ? int(s.requests) : summaryQ.isPending ? loading : "—"}
+        detail={s?.requests ? `${int(s.errors)} errors · ${(s.errors / s.requests * 100).toFixed(1)}%` : "Across all upstreams"} />
+      <Stat icon={Gauge} label="Decode speed" value={s ? tokPerSec(s.decode_tps_avg) : summaryQ.isPending ? loading : "—"} detail="Average per stream" />
+      <Stat icon={Timer} label="First token · p95" value={s ? ms(s.ttft_p95_ms) : summaryQ.isPending ? loading : "—"} detail={`Median ${ms(s?.ttft_p50_ms)}`} />
+      <Stat icon={Database} label="Cache reuse" value={summaryQ.isPending ? loading : reuse == null ? "—" : `${reuse.toFixed(1)}%`}
+        detail={known ? `${int(s?.cached_prompt_tokens)} tokens reused` : "No cache reports"} />
     </dl>
 
     {s?.requests === 0 && <div className="rounded-xl border border-dashed p-6">
@@ -120,6 +116,7 @@ export default function Dashboard() {
           </div>
         </CardHeader>
         <CardContent>
+          <p className="mb-3 text-sm text-muted-foreground">Median <strong className="ml-1 font-medium text-foreground">{tokPerSec(s?.[prefill])}</strong></p>
           {seriesQ.isPending ? <Skeleton className="h-60 w-full" /> : <Trend items={items} metric={prefill} window={window} empty={prefill === "uncached_prefill_tps_p50" ? "No uncached prefill samples. Use Includes cache for total prompt throughput." : "Prompt throughput appears after a streaming request produces output."} />}
           <p className="mt-4 border-t pt-3 text-xs leading-relaxed text-muted-foreground">{prefill === "uncached_prefill_tps_p50" ? "Median of uncached tokens ÷ time to first token. Includes queueing and network time." : "Median of total prompt tokens ÷ time to first token, including cached tokens. This measures prompt throughput; cache reuse can increase it substantially."}</p>
         </CardContent>
@@ -164,7 +161,12 @@ export default function Dashboard() {
 
     <section aria-labelledby="traffic-heading" className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 id="traffic-heading" className="text-lg font-semibold tracking-tight">Traffic & latency</h2>
+        <div>
+          <h2 id="traffic-heading" className="text-lg font-semibold tracking-tight">Traffic & latency</h2>
+          {s && <p className="mt-1 text-xs text-muted-foreground">
+            {int(s.ok)} completed · {int(s.cancelled)} cancelled · {int(s.prompt_tokens)} input tokens · {int(s.completion_tokens)} output tokens · {int(s.reasoning_tokens)} reasoning tokens
+          </p>}
+        </div>
         <div className="flex items-center gap-3">
           <label className="flex items-center gap-2 text-sm text-muted-foreground">Group by<select value={by} onChange={(event) => setBy(event.target.value as typeof by)} className="min-h-9 rounded-md border bg-background px-2 text-foreground focus-visible:outline-2 focus-visible:outline-ring"><option value="model">Model</option><option value="upstream">Upstream</option></select></label>
           <Link to="/requests" className="inline-flex items-center gap-1 text-sm underline underline-offset-4">Requests <ArrowUpRight className="size-4" /></Link>

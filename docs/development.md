@@ -37,7 +37,9 @@ curl -N http://127.0.0.1:8000/v1/chat/completions \
   -d '{"model":"demo-model","stream":true,"messages":[{"role":"user","content":"Hello"}]}'
 ```
 
-Open **Requests → Log** to inspect the completed request.
+Open **Dashboard → Recent requests** and select **Replay**. This upstream
+reports final usage, so the timeline shows output events. Open
+**Requests → Log** to inspect the completed request's summary.
 
 ## Frontend and static demo
 
