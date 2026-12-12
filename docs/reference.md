@@ -129,15 +129,27 @@ The data is available at `/api/stats/savings?window=1h|24h|7d|30d`.
 
 ## Live streaming activity
 
-The dashboard's **Live streams** panel polls `/api/stats/live` once per second.
-It shows requests waiting for their first generated output, active streams,
-elapsed time, TTFT, upstream-reported output tokens, and average tokens/second.
-**Total speed** sums the tokens reported during the last complete second,
-including requests that finished during that interval. Row speeds average
-over the lifetime of each stream. Network buffering can cause bursts.
-When continuous counts are unavailable the row shows output events instead.
-One event can contain multiple tokens. Reports that arrive only at completion
-do not count toward live speed.
+The dashboard's **Live requests** inspector polls `/api/stats/live` once per
+second while visible. The router records output as chunks arrive, so a stream
+can finish between polls and still appear under **Recent requests**.
+Select a row to keep inspecting it as new traffic arrives. **Follow** returns
+to the first active stream or the latest completion when idle.
+
+Select **Replay** on a finished stream to watch its timing at 0.1× to 2× speed.
+Click or drag on the graph to seek, or use the arrow keys while it has focus.
+Replay runs locally and never resends a request. The dashboard's **Pause**
+button stops live refreshes. The router continues recording.
+
+Each column covers the same fraction of the request, including the wait for
+first output. The height shows output relative to the busiest column. With
+continuous upstream counts, the chart shows reported token deltas. If counts
+are missing, corrected, or only available at the end, it shows output events.
+One event can contain several tokens. A final total can still supply the
+token count and average decode speed. Network buffering can cause bursts.
+
+The header shows tokens reported during the last complete second, including
+streams that finished during that interval. Final-only totals don't count
+toward live speed. Individual speeds average over time since first output.
 
 For continuous per-request token counts on vLLM, either start it with
 `--enable-force-include-usage`, or supply these options in each streamed Chat
@@ -157,9 +169,16 @@ This adds `stream_options.tensorfold_token_stream_version: 1` to streamed
 Chat Completions when the client has not set it. Unsupported servers may
 reject the request.
 
-Live activity is held in memory per worker. The default single worker sees
-all traffic. The live API returns up to 50 active requests and 20 completions
-from the last 15 seconds. Restarting clears live activity.
+The live API returns up to 50 active streams and the last 20 finished streams
+per worker, including cancellations and errors. The default single worker
+sees all traffic. Each stream has a `history.unit` of `tokens` or `events`
+and `history.points` pairs of `[elapsed_ms, cumulative_count]`. Times begin
+at millisecond resolution. Longer traces merge adjacent time buckets to
+stay within 192 observations per stream. `finished_at_ms` is the Unix time
+in milliseconds, or `null` while active.
+
+Replay data contains timing and counts only. Restarting the worker clears
+it. The database request log retains its usual summary metrics.
 
 ## Server prefix cache history
 

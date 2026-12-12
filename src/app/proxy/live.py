@@ -1,14 +1,61 @@
 """Ephemeral, metadata-only stream activity for the single-worker router.
 
-No database writes, response bodies, subscriptions, or per-chunk history.
-Recent completions are bounded and expire so short requests survive a UI poll.
+No database writes or response bodies. Replay samples are captured on receipt,
+independently of dashboard polling, including for sub-second requests.
 """
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 import time
 import uuid
 from typing import Callable
+
+
+class OutputHistory:
+    """Bounded cumulative counters. Keep millisecond detail for short streams.
+
+    Merge adjacent time buckets as the stream grows. Keeping the last actual
+    observation in each bucket preserves timing gaps and exact totals.
+    """
+
+    MAX_POINTS = 192
+
+    def __init__(self) -> None:
+        self.width_ms = 1
+        self.points: list[tuple[int, int, int]] = []
+        self.continuous = True
+
+    def record(self, elapsed_ms: int, events: int, tokens: int | None, live_usage: bool) -> None:
+        _, prev_events, prev_tokens = self.points[-1] if self.points else (0, 0, 0)
+        if events == prev_events and (tokens is None or tokens == prev_tokens):
+            return
+        # A late baseline, correction or final-only usage report can't tell
+        # us when individual tokens arrived. Keep the event trace instead.
+        if not live_usage or tokens is None or tokens <= prev_tokens or events == prev_events:
+            self.continuous = False
+        if events == prev_events:
+            return
+        self._append((elapsed_ms, events, tokens or 0))
+        if len(self.points) > self.MAX_POINTS:
+            old, self.points = self.points, []
+            # Sparse streams can span much longer than their sample count.
+            while elapsed_ms // self.width_ms >= self.MAX_POINTS:
+                self.width_ms *= 2
+            for point in old:
+                self._append(point)
+
+    def _append(self, point: tuple[int, int, int]) -> None:
+        if self.points and self.points[-1][0] // self.width_ms == point[0] // self.width_ms:
+            self.points[-1] = point
+        else:
+            self.points.append(point)
+
+    def snapshot(self) -> dict:
+        use_tokens = self.continuous and bool(self.points)
+        return {
+            "unit": "tokens" if use_tokens else "events",
+            "points": [(ms, tokens if use_tokens else events) for ms, events, tokens in self.points],
+        }
 
 
 @dataclass
@@ -26,6 +73,8 @@ class LiveStream:
     response_bytes: int = 0
     outcome: str | None = None
     finished_at: float | None = None
+    finished_at_ms: int | None = None
+    history: OutputHistory = field(default_factory=OutputHistory)
 
 
 class LiveStreams:
@@ -64,6 +113,7 @@ class LiveStreams:
             return
         now = self.clock()
         self._prune_seconds(now)
+        item.history.record(max(0, round((now - item.started_at) * 1000)), output_events, output_tokens, has_live_usage)
         item.response_bytes += size
         item.first_token_at = first_token_at
         if output_events > item.output_events:
@@ -91,14 +141,13 @@ class LiveStreams:
         if item is not None:
             item.outcome = outcome
             item.finished_at = self.clock()
+            item.finished_at_ms = time.time_ns() // 1_000_000
             self._prune_seconds(item.finished_at)
             self._mark_unmeasured(item, item.finished_at)
             self.recent.appendleft(item)
 
     def snapshot(self) -> dict:
         now = self.clock()
-        while self.recent and now - self.recent[-1].finished_at >= 15:
-            self.recent.pop()
         active = list(self.active.values())
         self._prune_seconds(now)
         for item in active:
@@ -128,6 +177,8 @@ class LiveStreams:
             "upstream": item.upstream,
             "endpoint": item.endpoint,
             "phase": item.outcome or ("streaming" if item.first_token_at is not None else "waiting"),
+            "finished_at_ms": item.finished_at_ms,
+            "history": item.history.snapshot(),
             "elapsed_ms": max(0, round((end - item.started_at) * 1000)),
             "ttft_ms": max(0, round((item.first_token_at - item.started_at) * 1000)) if item.first_token_at is not None else None,
             "output_events": item.output_events,

@@ -220,6 +220,11 @@ export interface LiveStream {
   endpoint: EndpointName
   phase: "waiting" | "streaming" | Outcome
   elapsed_ms: number
+  finished_at_ms: number | null
+  history: {
+    unit: "tokens" | "events"
+    points: [elapsedMs: number, cumulativeCount: number][]
+  }
   ttft_ms: number | null
   output_events: number
   output_tokens: number | null

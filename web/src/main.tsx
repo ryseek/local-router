@@ -4,6 +4,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import App from "./App"
 import "./index.css"
 
+try {
+  if (localStorage.getItem("local-router-theme") === "light") document.documentElement.classList.remove("dark")
+} catch { /* Storage is optional. */ }
+
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {

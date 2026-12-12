@@ -2,11 +2,11 @@
 
 A self-hosted LLM gateway for vLLM, llama.cpp, Ollama, and other OpenAI-compatible servers. Point your apps at one URL and choose a model by name.
 
-Watch live streams, compare time to first token and decode speed, or open a request to see how much of its prompt came from cache.
+Watch live streams and [replay the last 20](docs/reference.md#live-streaming-activity), even when they finish between dashboard updates. Compare time to first token, decode speed, and prompt cache reuse.
 
 **[Try the interactive demo](https://ryseek.github.io/local-router/)** · [Usage history](https://ryseek.github.io/local-router/#/requests) · [Gateway reference](docs/reference.md)
 
-[![Dashboard with two live streams, inference speed by model, and prompt cache reuse](docs/images/dashboard.png)](https://ryseek.github.io/local-router/)
+[![Live request inspector with a completed stream ready for slow-motion replay](docs/images/dashboard.png)](https://ryseek.github.io/local-router/)
 
 ## Run locally
 

@@ -1,9 +1,38 @@
-import type { LiveStream, RequestLog, RouterApi, StatsWindow } from "./api"
+import type { LiveStream, RequestLog, RouterApi, StatsWindow, UpstreamOut } from "./api"
 import { catalog, group, history, hour, iso, model, totals, windows } from "./demo-data"
+import { outputAt } from "./stream-history"
 
 function required<T>(value: T | undefined): T {
   if (!value) throw new Error("Sample record not found")
   return value
+}
+
+// Deterministic cumulative samples, including the same trace after a stream
+// moves from live to recent. Include a short request between dashboard polls.
+function demoStream(server: UpstreamOut, start: number, elapsed: number, done: boolean): LiveStream {
+  const fast = elapsed < 1000 && done
+  const first = fast ? 80 : 240
+  const rate = fast ? 250 : server.id === "mini" ? 40 : 74
+  const interval = fast ? 20 : 250
+  const points: LiveStream["history"]["points"] = []
+  let tokens = 0
+  for (let t = first; t <= elapsed; t += interval) {
+    const phase = fast ? t / interval : t / 900
+    const speed = rate * (1 + 0.25 * Math.sin(phase * 1.4) + 0.16 * Math.cos(phase * 0.7))
+    tokens += t === first ? 1 : Math.round(speed * interval / 1000)
+    points.push([t, tokens])
+  }
+  const events = points.length
+  const seconds = (elapsed - first) / 1000
+  return {
+    id: `${start.toString(16).slice(-8)}-${server.id}`, upstream: server.name, model: server.models[0].model_id,
+    endpoint: "chat", phase: done ? "ok" : tokens ? "streaming" : "waiting",
+    elapsed_ms: elapsed, finished_at_ms: done ? start + elapsed : null, ttft_ms: tokens ? first : null,
+    history: { unit: "tokens", points }, output_tokens: tokens || null, output_events: events,
+    tokens_per_second: tokens > 1 ? (tokens - 1) / seconds : null,
+    events_per_second: events > 1 ? (events - 1) / seconds : null,
+    response_bytes: events * 150, idle_ms: tokens ? elapsed - points.at(-1)![0] : null,
+  }
 }
 
 // All state belongs to this page load. Never contact an entered URL or persist a key.
@@ -99,24 +128,29 @@ export function createDemoApi(now = Date.now()): RouterApi {
         })).sort((a, b) => b.requests - a.requests)
     },
     async live() {
-      const seconds = Math.floor((Date.now() - now) / 1000)
-      const items = servers.filter(s => s.enabled && s.models.length).map((s, i): LiveStream => {
-        const tick = seconds + 12 + i * 7
-        const elapsed = tick % 40
-        const rate = (i ? 36 : 74) + Math.round(5 * Math.sin(Math.floor(tick / 40) + i))
-        const tokens = elapsed * rate
-        return {
-          id: `live-00${i}-${Math.floor(tick / 40)}`, upstream: s.name, model: s.models[0].model_id,
-          endpoint: i ? "responses" : "chat", phase: elapsed ? "streaming" : "waiting",
-          elapsed_ms: elapsed * 1000 + 240, ttft_ms: elapsed ? 240 : null,
-          output_tokens: tokens, output_events: tokens, tokens_per_second: elapsed ? rate : null,
-          events_per_second: null, response_bytes: tokens * 150, idle_ms: 40,
+      const current = Date.now()
+      const items: LiveStream[] = []
+      const finished: LiveStream[] = []
+      let total = 0
+      for (const [i, server] of servers.filter(s => s.enabled && s.models.length).entries()) {
+        const elapsed = (Math.max(0, current - now) + 12000 + i * 7000) % 40000
+        const start = current - elapsed
+        const active = demoStream(server, start, elapsed, false)
+        const previous = demoStream(server, start - 40000, 40000, true)
+        items.push(active)
+        finished.push(previous)
+        if (i === 0) finished.push(demoStream(server, now - 2400, 800, true))
+        for (const row of [active, previous]) {
+          const end = row.finished_at_ms ?? current
+          const cutoff = row.elapsed_ms - (end - (current - 1000))
+          total += (row.output_tokens ?? 0) - outputAt(row, cutoff)
         }
-      })
+      }
       const waiting = items.filter(i => i.phase === "waiting").length
       return {
-        items, recent: [], active_count: items.length, waiting_count: waiting, streaming_count: items.length - waiting,
-        total_tokens_per_second: items.reduce((total, item) => total + (item.tokens_per_second ?? 0), 0),
+        items, recent: finished.sort((a, b) => b.finished_at_ms! - a.finished_at_ms!).slice(0, 20),
+        active_count: items.length, waiting_count: waiting, streaming_count: items.length - waiting,
+        total_tokens_per_second: total,
         token_speed_status: "ready",
       }
     },
